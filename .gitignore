@@ -1,0 +1,7 @@
+/app.rc
+/build-installer.ps1
+/build.rs
+/Cargo.lock
+/Cargo.toml
+/installer.iss
+/target
