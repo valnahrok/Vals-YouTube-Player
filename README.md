@@ -66,9 +66,3 @@ It was a projekt only for my own, but it turns out nice so anyone wants to give 
 - **Installer:** Inno Setup 6 (Native Windows x64 installer & uninstaller with automatic EN/DE detection)
 
 ---
-
-## 📦 Installation & Building from Source
-
-### Option 1: Windows Installer
-
-Download and run `VYTP-Setup.exe` from the Releases page (Windows 10/11 64-bit with Microsoft Edge WebView2 Runtime, pre-installed on Windows 11).
