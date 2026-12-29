@@ -23,8 +23,6 @@
 
 **Val's YouTube Player (VYTP)** turns your favorite YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a clean, dedicated desktop library. No cluttered browser tabs, no algorithmic rabbit holes, and no YouTube account required — just your curated playlists, your folders, and seamless playback right where you left off.
 
-It was a projekt only for my own, but it turns out nice so anyone wants to give it a try are welcome. If you like the player or have found a use for it, feel free to buy me a coffee to make up for all the headaches I've had arguing with the AI. [KoFi](https://ko-fi.com/valnahrok)
-
 > **⚡ 100% Vibecoded**  
 > Every single line of this project — from the native Rust & GPUI interface, animations, and WebView2 player bridge to the custom icons and multilingual Windows installer — was **100% vibecoded** through iterative AI-assisted development.
 
@@ -67,8 +65,14 @@ It was a projekt only for my own, but it turns out nice so anyone wants to give 
 
 ---
 
-## 📦 Installation & Building from Source
+## ❤️ Support
 
-### Option 1: Windows Installer
+It was a projekt only for my own, but it turns out nice so anyone wants to give it a try are welcome. If you like the player or have found a use for it, feel free to buy me a coffee to make up for all the headaches I've had arguing with the AI.
 
-Download and run `VYTP-Setup.exe` from the Releases page (Windows 10/11 64-bit with Microsoft Edge WebView2 Runtime, pre-installed on Windows 11).
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/valnahrok)
+
+---
+
+<div align="center">
+  <sub>Developed with ❤️ by Valnahrok</sub>
+</div>
