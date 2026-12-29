@@ -72,40 +72,4 @@ It was a projekt only for my own, but it turns out nice so anyone wants to give 
 ### Option 1: Windows Installer
 
 Download and run `VYTP-Setup.exe` from the Releases page (Windows 10/11 64-bit with Microsoft Edge WebView2 Runtime, pre-installed on Windows 11).
-
-### Option 2: Build from Source
-
-**Prerequisites:**
-
-- Windows 10/11 (64-bit)
-- Rust toolchain (`rustup`, MSVC build tools)
-- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php) to build the installer
-
-```powershell
-# Run in release mode
-cargo run --release --bin VYTP
-
-# Build release binary + Windows installer (outputs to dist/)
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
-```
-
----
-
-## 📂 Project Structure
-
-```text
-├── assets/               # App icon (.ico / .png)
-├── docs/                 # README showcase screenshot
-├── src/
-│   ├── main.rs           # Application entry point & window lifecycle
-│   ├── models.rs         # Playlists, folders, videos & progress stats
-│   ├── storage.rs        # Atomic JSON persistence, backups & thumbnail cache
-│   ├── youtube.rs        # YouTube playlist/video parsing & metadata fetching
-│   ├── player_bridge.rs  # WebView2 host, IPC bridge & fullscreen overlay controls
-│   ├── i18n.rs           # English / German localization
-│   ├── theme.rs          # Dark-mode palette & styling tokens
-│   ├── assets.rs         # Embedded SVG icons & app icon asset source
-│   └── ui/               # GPUI views (sidebar, playlists, player, modals, text input)
-├── installer.iss         # Multilingual Inno Setup 6 installer script
-└── build-installer.ps1   # One-command release & installer build script
 ```
