@@ -67,7 +67,7 @@
 
 ## ❤️ Support
 
-It was a projekt only for my own, but it turns out nice so anyone wants to give it a try are welcome. If you like the player or have found a use for it, feel free to buy me a coffee to make up for all the headaches I've had arguing with the AI.
+This started as a personal project, but it turned out so nice that anyone who wants to give it a try is welcome. If you like the player or find it useful, feel free to buy me a coffee to make up for all the headaches I've had arguing with the AI.
 
 [![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/valnahrok)
 
@@ -76,3 +76,4 @@ It was a projekt only for my own, but it turns out nice so anyone wants to give 
 <div align="center">
   <sub>Developed with ❤️ by Valnahrok</sub>
 </div>
+
