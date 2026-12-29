@@ -3,5 +3,6 @@
 /build.rs
 /Cargo.lock
 /Cargo.toml
+/dist
 /installer.iss
 /target
