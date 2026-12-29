@@ -72,4 +72,3 @@ It was a projekt only for my own, but it turns out nice so anyone wants to give 
 ### Option 1: Windows Installer
 
 Download and run `VYTP-Setup.exe` from the Releases page (Windows 10/11 64-bit with Microsoft Edge WebView2 Runtime, pre-installed on Windows 11).
-```
