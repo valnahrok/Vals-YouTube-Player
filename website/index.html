@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Val's YouTube Player (VYTP) — Distraction-Free YouTube Playlists for Windows</title>
+  <meta name="description" content="A clean, fast Windows desktop app for organizing and watching your YouTube playlists, custom mixes, and live streams — with a personal Dashboard, watch history, and automatic updates. 100% vibecoded." />
+  <link rel="icon" type="image/png" href="assets/app_icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-glow ambient-glow-1" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow-2" aria-hidden="true"></div>
+
+  <!-- Sticky Glass Navbar -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="assets/app_icon.png" alt="VYTP Logo" class="brand-icon" />
+        <span class="brand-name">Val's YouTube Player</span>
+        <span class="version-pill" data-version-label>v1.1.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#dashboard" data-i18n="nav_dashboard">Dashboard</a>
+        <a href="#shortcuts" data-i18n="nav_shortcuts">Shortcuts</a>
+        <a href="#why" data-i18n="nav_why">Why VYTP?</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="lang-toggle" class="lang-btn" type="button" aria-label="Switch language">EN</button>
+        <a href="https://github.com/valnahrok/Vals-YouTube-Player" target="_blank" rel="noopener noreferrer" class="icon-btn" aria-label="GitHub Repository" title="GitHub">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+        </a>
+        <a href="https://github.com/valnahrok/Vals-YouTube-Player/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" data-download-link>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+          </svg>
+          <span data-i18n="nav_download">Download</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-badges">
+          <span class="pill pill-indigo">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2z"/></svg>
+            <span data-i18n="badge_vibecoded">100% Vibecoded</span>
+          </span>
+          <span class="pill pill-subtle" data-i18n="badge_platform">Windows 10/11 (x64) • Free &amp; Local</span>
+        </div>
+
+        <h1 class="hero-title" data-i18n="hero_title">
+          Your YouTube Playlists.<br />
+          <span class="text-gradient">Clean, Fast, Distraction-Free.</span>
+        </h1>
+
+        <p class="hero-subtitle" data-i18n="hero_subtitle">
+          Val's YouTube Player (VYTP) turns your YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a sleek native Windows desktop library — complete with folders, personal watch stats, and zero browser clutter.
+        </p>
+
+        <div class="hero-cta">
+          <a href="https://github.com/valnahrok/Vals-YouTube-Player/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" data-download-link>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+            </svg>
+            <span data-i18n="cta_download">Download for Windows</span>
+            <span class="btn-meta" data-version-meta>v1.1.1</span>
+          </a>
+          <a href="https://github.com/valnahrok/Vals-YouTube-Player" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-lg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+            </svg>
+            <span data-i18n="cta_github">View on GitHub</span>
+          </a>
+        </div>
+
+        <p class="hero-note" data-i18n="hero_note">
+          No YouTube login required • 100% private on your PC • Automatic in-app updates
+        </p>
+
+        <!-- Hero App Preview Frame -->
+        <div class="showcase-wrap reveal">
+          <div class="showcase-frame">
+            <img src="assets/preview.jpg" alt="Val's YouTube Player Desktop UI" class="showcase-img" />
+          </div>
+          <div class="showcase-highlights">
+            <div class="highlight-chip">
+              <span class="dot dot-indigo"></span>
+              <span data-i18n="chip_gpui">Fast &amp; Lightweight Windows App</span>
+            </div>
+            <div class="highlight-chip">
+              <span class="dot dot-red"></span>
+              <span data-i18n="chip_live">Music &amp; Live Streams Ready</span>
+            </div>
+            <div class="highlight-chip">
+              <span class="dot dot-green"></span>
+              <span data-i18n="chip_local">100% Private &amp; Account-Free</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key Features Bento Grid -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow" data-i18n="feat_eyebrow">FEATURES</span>
+          <h2 class="section-title" data-i18n="feat_title">Everything you need for focused YouTube watching</h2>
+          <p class="section-desc" data-i18n="feat_desc">
+            Designed like a modern native desktop app — fast, minimal, and tailored to how you actually watch playlists and listen to mixes.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="card reveal">
+            <div class="card-icon card-icon-red">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>
+            </div>
+            <h3 data-i18n="f1_title">Import &amp; Sync YouTube Playlists</h3>
+            <p data-i18n="f1_desc">
+              Paste any public or unlisted YouTube playlist URL or ID to pull in all videos, durations, and cover art. Sync anytime in one click — new videos arrive while your watched status stays untouched.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-indigo">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            </div>
+            <h3 data-i18n="f2_title">Custom Playlists &amp; Drag &amp; Drop</h3>
+            <p data-i18n="f2_desc">
+              Curate your own playlists from individual YouTube links (watch, youtu.be, shorts). Reorder videos, playlists, and folders effortlessly via smooth Drag &amp; Drop.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-red">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none"/></svg>
+            </div>
+            <div class="card-title-row">
+              <h3 data-i18n="f3_title">Music Mixes &amp; Live Streams</h3>
+              <span class="live-badge"><span class="live-dot"></span>LIVE</span>
+            </div>
+            <p data-i18n="f3_desc">
+              Add 24/7 lo-fi radios, music mixes, and live broadcasts right alongside regular videos. Live streams are detected automatically and skip resume timestamps so they always play live.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-indigo">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2z"/></svg>
+            </div>
+            <h3 data-i18n="f4_title">Collapsible Folder Sidebar</h3>
+            <p data-i18n="f4_desc">
+              Keep dozens of playlists organized in custom folders with drag-to-folder assignment. Collapse the sidebar into a compact Discord-style icon rail whenever you want extra room.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-blue">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+            </div>
+            <h3 data-i18n="f5_title">Clean Player &amp; Fullscreen Mode</h3>
+            <p data-i18n="f5_desc">
+              Distraction-free playback with smooth controls: timeline with live timestamps, fine volume control, video quality &amp; speed options, autoplay, loop, and a sleek floating fullscreen bar.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-green">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            </div>
+            <h3 data-i18n="f6_title">1-Click Updates &amp; English / German</h3>
+            <p data-i18n="f6_desc">
+              Automatically lets you know when a new version is ready, shows what's new, updates itself in one click, and starts right back up with all your playlists intact.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Dashboard & Stats Spotlight -->
+    <section id="dashboard" class="section section-alt">
+      <div class="container">
+        <div class="split-layout">
+          <div class="split-copy reveal">
+            <span class="eyebrow" data-i18n="dash_eyebrow">YOUR PERSONAL DASHBOARD</span>
+            <h2 class="section-title" data-i18n="dash_title">Your watch history &amp; stats — 100% private on your PC</h2>
+            <p class="section-desc" data-i18n="dash_desc">
+              Start every session on your personal home screen. See how much you've watched across days, months, and years, pick up right where you left off — and rest easy knowing nothing ever leaves your computer.
+            </p>
+
+            <ul class="check-list">
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="dash_p1"><strong>Personal Greeting:</strong> Friendly time-of-day welcome with your own name and 1-click "Continue watching".</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="dash_p2"><strong>Activity Over Time:</strong> Switch between 7 Days, 30 Days, 12 Months, and Years at a glance.</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="dash_p3"><strong>Watch History &amp; Top Channels:</strong> Jump straight back into your last 15 watched videos and see your favorite creators.</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="dash_p4"><strong>Private by Design:</strong> No cloud account, no ads, no tracking — all your playlists and stats stay safely on your PC.</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Interactive Mock Dashboard Widget (Authentic VYTP Styling) -->
+          <div class="dash-mockup reveal" aria-label="Interactive Dashboard Preview">
+            <div class="dash-hero">
+              <div>
+                <div class="dash-greeting" data-i18n="mock_greeting">Good evening, Val!</div>
+                <div class="dash-sub" data-i18n="mock_sub">1 hr 42 min watched today • 18 total active days</div>
+              </div>
+              <span class="mock-play-btn">▶ <span data-i18n="mock_continue">Continue</span></span>
+            </div>
+
+            <div class="dash-kpis">
+              <div class="kpi-mini">
+                <span class="kpi-lbl" data-i18n="kpi_7d">Last 7 Days</span>
+                <strong class="kpi-val">11h 25m</strong>
+              </div>
+              <div class="kpi-mini">
+                <span class="kpi-lbl" data-i18n="kpi_total">Total Time</span>
+                <strong class="kpi-val">84h 10m</strong>
+              </div>
+              <div class="kpi-mini">
+                <span class="kpi-lbl" data-i18n="kpi_watched">Watched</span>
+                <strong class="kpi-val kpi-green">214</strong>
+              </div>
+              <div class="kpi-mini">
+                <span class="kpi-lbl" data-i18n="kpi_streak">Streak</span>
+                <strong class="kpi-val kpi-red" data-i18n="kpi_streak_val">6 Days</strong>
+              </div>
+            </div>
+
+            <div class="dash-chart-card">
+              <div class="dash-chart-head">
+                <div>
+                  <div class="dash-chart-title" data-i18n="mock_chart_title">Watch Activity</div>
+                  <div class="dash-chart-meta" id="chart-meta">Period: 11h 25m • Peak: 2h 35m</div>
+                </div>
+                <div class="range-pills" role="tablist" aria-label="Activity range">
+                  <button class="range-pill active" data-range="7d" type="button" data-i18n="range_7d">7 Days</button>
+                  <button class="range-pill" data-range="12m" type="button" data-i18n="range_12m">12 Months</button>
+                  <button class="range-pill" data-range="years" type="button" data-i18n="range_years">Years</button>
+                </div>
+              </div>
+              <div class="bar-chart" id="demo-bar-chart"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Keyboard Shortcuts & Tech Stack -->
+    <section id="shortcuts" class="section">
+      <div class="container">
+        <div class="dual-panels">
+          <!-- Keyboard Shortcuts -->
+          <div class="panel reveal">
+            <span class="eyebrow" data-i18n="keys_eyebrow">FAST CONTROLS</span>
+            <h2 class="panel-title" data-i18n="keys_title">Keyboard Shortcuts</h2>
+            <p class="panel-desc" data-i18n="keys_desc">
+              Control playback effortlessly without lifting your hands off the keyboard — works in both normal and fullscreen mode.
+            </p>
+            <div class="shortcut-list">
+              <div class="shortcut-row">
+                <div class="keycaps"><kbd>Space</kbd></div>
+                <span data-i18n="key_space">Play / Pause</span>
+              </div>
+              <div class="shortcut-row">
+                <div class="keycaps"><kbd>←</kbd><kbd>→</kbd></div>
+                <span data-i18n="key_arrows">Seek backward / forward 5 seconds</span>
+              </div>
+              <div class="shortcut-row">
+                <div class="keycaps"><kbd>M</kbd></div>
+                <span data-i18n="key_m">Mute / Unmute audio</span>
+              </div>
+              <div class="shortcut-row">
+                <div class="keycaps"><kbd>F</kbd></div>
+                <span data-i18n="key_f">Toggle fullscreen</span>
+              </div>
+              <div class="shortcut-row">
+                <div class="keycaps"><kbd>Esc</kbd></div>
+                <span data-i18n="key_esc">Exit fullscreen / close active dialog</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Why VYTP & 100% Vibecoded Story -->
+          <div id="why" class="panel reveal">
+            <span class="eyebrow" data-i18n="why_eyebrow">WHY VYTP?</span>
+            <h2 class="panel-title" data-i18n="why_title">Made for Everyday Watching. 100% Vibecoded.</h2>
+            <p class="panel-desc" data-i18n="why_desc">
+              Built from scratch as a 100% AI-assisted vibecoding project to replace cluttered browser tabs with a calm, fast, and genuinely enjoyable desktop player.
+            </p>
+
+            <div class="tech-grid">
+              <div class="tech-item">
+                <strong data-i18n="why_1_t">No Account Needed</strong>
+                <span data-i18n="why_1_d">Just paste a link and start watching</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_2_t">Zero Clutter</strong>
+                <span data-i18n="why_2_d">No recommendations, no rabbit holes</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_3_t">Fast &amp; Smooth</strong>
+                <span data-i18n="why_3_d">Starts instantly and feels native</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_4_t">100% Private</strong>
+                <span data-i18n="why_4_d">Your playlists &amp; stats stay on your PC</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_5_t">Auto-Updates</strong>
+                <span data-i18n="why_5_d">One click keeps the app up to date</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_6_t">English &amp; German</strong>
+                <span data-i18n="why_6_d">Switch languages right in the titlebar</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA & Ko-fi Support -->
+    <section class="section section-cta">
+      <div class="container">
+        <div class="cta-box reveal">
+          <img src="assets/app_icon.png" alt="VYTP Logo" class="cta-logo" />
+          <h2 class="cta-title" data-i18n="final_title">Ready to declutter your YouTube playlists?</h2>
+          <p class="cta-desc" data-i18n="final_desc">
+            This started as a personal project, and turned out so clean that everyone is welcome to try it. Free, local, and built for Windows 10/11.
+          </p>
+          <div class="cta-buttons">
+            <a href="https://github.com/valnahrok/Vals-YouTube-Player/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" data-download-link>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+              </svg>
+              <span data-i18n="cta_download">Download for Windows</span>
+            </a>
+            <a href="https://ko-fi.com/valnahrok" target="_blank" rel="noopener noreferrer" class="btn btn-kofi btn-lg">
+              <span>❤️</span>
+              <span data-i18n="cta_kofi">Support on Ko-fi</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <img src="assets/app_icon.png" alt="" class="footer-icon" />
+        <span>Val's YouTube Player (VYTP)</span>
+        <span class="footer-sep">•</span>
+        <span data-i18n="footer_love">Developed with ❤️ by Valnahrok</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/valnahrok/Vals-YouTube-Player" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/valnahrok/Vals-YouTube-Player/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer_releases">Releases</a>
+        <a href="https://ko-fi.com/valnahrok" target="_blank" rel="noopener noreferrer">Ko-fi</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
