@@ -187,11 +187,20 @@ fn select_update_from_release(
         return None;
     }
 
-    // Prefer exact `VYTP-Setup.exe`, fall back to any `*Setup*.exe` asset
+    let version = format!("{}.{}.{}", parsed.0, parsed.1, parsed.2);
+    let expected_versioned = format!("VYTP_{}_x64.exe", version);
+
+    // Prefer exact `VYTP_<version>_x64.exe`, then any `VYTP_*_x64.exe`, then legacy `*Setup*.exe`
     let installer = release
         .assets
         .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("VYTP-Setup.exe"))
+        .find(|a| a.name.eq_ignore_ascii_case(&expected_versioned))
+        .or_else(|| {
+            release.assets.iter().find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower.starts_with("vytp_") && lower.ends_with("_x64.exe")
+            })
+        })
         .or_else(|| {
             release.assets.iter().find(|a| {
                 let lower = a.name.to_ascii_lowercase();
@@ -215,8 +224,6 @@ fn select_update_from_release(
         })
         .map(|a| a.browser_download_url.clone())
         .filter(|u| is_trusted_github_download_url(u));
-
-    let version = format!("{}.{}.{}", parsed.0, parsed.1, parsed.2);
 
     Some(UpdateReleaseInfo {
         version,
@@ -637,9 +644,9 @@ mod tests {
 
     #[test]
     fn parses_sha256sums_and_selects_valid_release() {
-        let sums = "\u{feff}BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  VYTP-Setup.exe\n";
+        let sums = "\u{feff}BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  VYTP_1.1.0_x64.exe\n";
         assert_eq!(
-            parse_sha256_for_asset(sums, "VYTP-Setup.exe").as_deref(),
+            parse_sha256_for_asset(sums, "VYTP_1.1.0_x64.exe").as_deref(),
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
 
@@ -650,8 +657,8 @@ mod tests {
             prerelease: false,
             assets: vec![
                 GitHubAsset {
-                    name: "VYTP-Setup.exe".to_string(),
-                    browser_download_url: "https://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/VYTP-Setup.exe".to_string(),
+                    name: "VYTP_1.1.0_x64.exe".to_string(),
+                    browser_download_url: "https://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/VYTP_1.1.0_x64.exe".to_string(),
                     size: 7_500_000,
                 },
                 GitHubAsset {
@@ -663,6 +670,7 @@ mod tests {
         };
         let picked = select_update_from_release(rel, "1.0.0").expect("should select v1.1.0");
         assert_eq!(picked.version, "1.1.0");
+        assert_eq!(picked.installer_name, "VYTP_1.1.0_x64.exe");
         assert!(picked.checksums_url.is_some());
         assert_eq!(
             release_notes_preview(&picked.release_notes).as_deref(),
