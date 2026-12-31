@@ -1197,89 +1197,66 @@ fn render_update_notes_modal(
                             )),
                     )
                 })
-                // Footer Buttons
+                // Footer Buttons (flush with the right edge of the release notes box)
                 .child(
                     div()
+                        .w_full()
                         .pt(px(4.0))
                         .flex()
                         .items_center()
-                        .justify_between()
+                        .justify_end()
                         .gap(px(10.0))
                         .child(
                             div()
-                                .text_size(px(11.0))
-                                .text_color(Theme::text_muted())
-                                .child(tr(
-                                    lang,
-                                    "Deine Playlisten bleiben unverändert erhalten.",
-                                    "Your playlists and settings remain untouched.",
-                                )),
+                                .id("modal-update-later")
+                                .px(px(16.0))
+                                .py(px(9.0))
+                                .rounded(px(10.0))
+                                .bg(Theme::bg_surface_elevated())
+                                .border_1()
+                                .border_color(Theme::border_subtle())
+                                .when(!downloading, |b| {
+                                    b.hover(|s| s.bg(Theme::bg_surface_hover()))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.close_modal(cx);
+                                        }))
+                                })
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Theme::text_secondary())
+                                .child(tr(lang, "Später", "Later")),
                         )
                         .child(
                             div()
+                                .id("modal-update-install")
+                                .px(px(16.0))
+                                .py(px(9.0))
+                                .rounded(px(10.0))
+                                .bg(if downloading {
+                                    Theme::primary_indigo_soft()
+                                } else {
+                                    Theme::primary_indigo()
+                                })
+                                .when(!downloading, |b| {
+                                    b.hover(|s| s.bg(Theme::primary_indigo_hover()))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_update_install(cx);
+                                        }))
+                                })
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .id("modal-update-later")
-                                        .px(px(15.0))
-                                        .py(px(9.0))
-                                        .rounded(px(10.0))
-                                        .bg(Theme::bg_surface_elevated())
-                                        .border_1()
-                                        .border_color(Theme::border_subtle())
-                                        .when(!downloading, |b| {
-                                            b.hover(|s| s.bg(Theme::bg_surface_hover()))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.close_modal(cx);
-                                                }))
-                                        })
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(Theme::text_secondary())
-                                        .child(tr(lang, "Später", "Later")),
-                                )
-                                .child(
-                                    div()
-                                        .id("modal-update-install")
-                                        .px(px(16.0))
-                                        .py(px(9.0))
-                                        .rounded(px(10.0))
-                                        .bg(if downloading {
-                                            Theme::primary_indigo_soft()
-                                        } else {
-                                            Theme::primary_indigo()
-                                        })
-                                        .when(!downloading, |b| {
-                                            b.hover(|s| s.bg(Theme::primary_indigo_hover()))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.start_update_install(cx);
-                                                }))
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(gpui::white())
-                                        .child(icon(
-                                            "icons/download.svg",
-                                            13.0,
-                                            gpui::white().into(),
-                                        ))
-                                        .child(if downloading {
-                                            tr(lang, "Installiere...", "Installing...")
-                                        } else {
-                                            tr(
-                                                lang,
-                                                "Aktualisieren & neu starten",
-                                                "Update & Restart",
-                                            )
-                                        }),
-                                ),
+                                .gap(px(6.0))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::white())
+                                .child(icon("icons/download.svg", 13.0, gpui::white().into()))
+                                .child(if downloading {
+                                    tr(lang, "Installiere...", "Installing...")
+                                } else {
+                                    tr(lang, "Aktualisieren & neu starten", "Update & Restart")
+                                }),
                         ),
                 ),
         )

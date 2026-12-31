@@ -3884,7 +3884,7 @@ fn render_update_banner(
 
     div()
         .absolute()
-        .bottom(px(18.0))
+        .top(px(14.0))
         .left_0()
         .right_0()
         .flex()
