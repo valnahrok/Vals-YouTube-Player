@@ -30,6 +30,9 @@
 
 ## 🚀 Key Features
 
+- **📊 Personal Dashboard, Watch History & Statistics**  
+  Start on a dedicated home dashboard with a personalized time-of-day greeting (customizable display name), watch-time stats (last 7 days, total watch time, watched videos, current streak), an interactive activity chart across 7 days, 30 days, 12 months, and years, top channels, and a chronological watch history with one-click playback resume.
+
 - **📥 Import YouTube Playlists**  
   Paste any public or unlisted YouTube playlist URL (or playlist ID) to import its full video list, metadata, duration, and cover art. Sync imported playlists anytime with a single click — new videos are pulled in automatically while preserving your watched progress.
 
@@ -52,7 +55,19 @@
   Switch instantly between **English** and **German** right from the titlebar. The Windows installer automatically detects your system language as well.
 
 - **🔒 100% Local & Private**  
-  All playlists, folders, settings, and cached thumbnails stay locally on your machine in `%APPDATA%\ValsYouTubePlayer` with atomic saves and automatic backup recovery.
+  All playlists, folders, settings, watch history, and statistics stay locally on your machine in an embedded SQLite database (`%APPDATA%\ValsYouTubePlayer\vytp.db`) alongside cached thumbnails.
+
+---
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Pause |
+| `←` / `→` | Seek backward / forward 5 seconds |
+| `M` | Mute / Unmute |
+| `F` | Toggle fullscreen |
+| `Esc` | Exit fullscreen / close active dialog |
 
 ---
 
@@ -60,8 +75,9 @@
 
 - **Language:** Rust (Edition 2024)
 - **UI Framework:** [GPUI](https://www.gpui.rs/) (GPU-accelerated native desktop UI)
+- **Database:** SQLite (`rusqlite`, WAL mode)
 - **Video Engine:** Microsoft Edge WebView2 (`webview2-com` / `windows`)
-- **Installer:** Inno Setup 6 (Native Windows x64 installer & uninstaller with automatic EN/DE detection)
+- **Installer:** Inno Setup 6 (Native Windows x64 installer & uninstaller with automatic EN/DE detection and in-app updates)
 
 ---
 
