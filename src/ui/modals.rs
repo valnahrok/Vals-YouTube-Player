@@ -3,6 +3,7 @@ use crate::i18n::{tr, video_count_label};
 use crate::models::AppLanguage;
 use crate::theme::Theme;
 use crate::ui::{ActiveModal, AppView};
+use crate::updater::{CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb};
 use gpui::{
     Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, deferred, div, prelude::*, px,
@@ -471,6 +472,12 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
     let lang = app.lang();
     let is_busy = app.busy_label.is_some();
 
+    if matches!(modal, ActiveModal::UpdateNotes)
+        && let Some(info) = app.update_available.as_ref()
+    {
+        return Some(render_update_notes_modal(app, info, lang, cx));
+    }
+
     if let ActiveModal::ConfirmDeletePlaylist {
         playlist_name,
         video_count,
@@ -627,7 +634,8 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
                 None,
             ),
             ActiveModal::ConfirmDeletePlaylist { .. }
-            | ActiveModal::ConfirmDeleteFolder { .. } => unreachable!(),
+            | ActiveModal::ConfirmDeleteFolder { .. }
+            | ActiveModal::UpdateNotes => unreachable!(),
         };
 
     let use_indigo = matches!(
@@ -732,7 +740,8 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
                                                     "YouTube video URL or ID",
                                                 ),
                                                 ActiveModal::ConfirmDeletePlaylist { .. }
-                                                | ActiveModal::ConfirmDeleteFolder { .. } => "",
+                                                | ActiveModal::ConfirmDeleteFolder { .. }
+                                                | ActiveModal::UpdateNotes => "",
                                             }),
                                     )
                                     .when(show_paste_btn, |d| {
@@ -880,5 +889,360 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
             )
             .into_any_element(),
     )
+}
+
+fn render_update_notes_modal(
+    app: &AppView,
+    info: &UpdateReleaseInfo,
+    lang: AppLanguage,
+    cx: &mut Context<AppView>,
+) -> gpui::AnyElement {
+    let downloading = app.update_downloading;
+    let size_label = format_bytes_mb(info.installer_size);
+    let has_checksum = info.checksums_url.is_some();
+    let header_title = match lang {
+        AppLanguage::De => format!("Update v{} verfügbar", info.version),
+        AppLanguage::En => format!("Update v{} available", info.version),
+    };
+    let version_transition = format!("v{}  →  v{}", CURRENT_VERSION, info.version);
+    let notes_lines: Vec<String> = info
+        .release_notes
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    div()
+        .id("modal-backdrop")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .bg(Theme::bg_overlay())
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(|_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .id("modal-dialog")
+                .w(px(540.0))
+                .max_w_full()
+                .p(px(24.0))
+                .rounded(px(18.0))
+                .bg(Theme::bg_surface())
+                .border_1()
+                .border_color(Theme::primary_indigo_border())
+                .shadow_lg()
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                // Header
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .size(px(42.0))
+                                .flex_shrink_0()
+                                .rounded(px(12.0))
+                                .bg(Theme::primary_indigo_soft())
+                                .border_1()
+                                .border_color(Theme::primary_indigo_border())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(
+                                    "icons/sparkles.svg",
+                                    20.0,
+                                    Theme::primary_indigo_hover(),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(Theme::text_primary())
+                                        .truncate()
+                                        .child(header_title),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .px(px(8.0))
+                                                .py(px(2.0))
+                                                .rounded(px(999.0))
+                                                .bg(Theme::primary_indigo_soft())
+                                                .border_1()
+                                                .border_color(Theme::primary_indigo_border())
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(Theme::primary_indigo_hover())
+                                                .child(version_transition),
+                                        )
+                                        .when(!size_label.is_empty(), |row| {
+                                            row.child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .text_color(Theme::text_muted())
+                                                    .child(size_label),
+                                            )
+                                        })
+                                        .when(has_checksum, |row| {
+                                            row.child(
+                                                div()
+                                                    .px(px(7.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(999.0))
+                                                    .bg(Theme::watched_soft())
+                                                    .text_size(px(10.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(Theme::watched())
+                                                    .child("SHA-256"),
+                                            )
+                                        }),
+                                ),
+                        ),
+                )
+                // Scrollable Release Notes Box
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Theme::text_secondary())
+                                .child(tr(lang, "Neuerungen (Release Notes)", "What's New (Release Notes)")),
+                        )
+                        .child(
+                            div()
+                                .id("update-notes-scroll")
+                                .track_scroll(&app.update_notes_scroll_handle)
+                                .w_full()
+                                .max_h(px(260.0))
+                                .overflow_y_scroll()
+                                .p(px(14.0))
+                                .rounded(px(12.0))
+                                .bg(Theme::bg_input())
+                                .border_1()
+                                .border_color(Theme::border_subtle())
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(if notes_lines.is_empty() {
+                                    div()
+                                        .text_xs()
+                                        .text_color(Theme::text_muted())
+                                        .child(tr(
+                                            lang,
+                                            "Für dieses Release wurden keine detaillierten Release Notes hinterlegt.",
+                                            "No detailed release notes were provided for this release.",
+                                        ))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.0))
+                                        .children(notes_lines.into_iter().map(|line| {
+                                            if let Some(heading) = line.strip_prefix("### ")
+                                                .or_else(|| line.strip_prefix("## "))
+                                                .or_else(|| line.strip_prefix("# "))
+                                            {
+                                                div()
+                                                    .pt(px(4.0))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(Theme::text_primary())
+                                                    .child(heading.trim().replace("**", ""))
+                                                    .into_any_element()
+                                            } else if let Some(bullet) = line
+                                                .strip_prefix("- ")
+                                                .or_else(|| line.strip_prefix("* "))
+                                                .or_else(|| line.strip_prefix("• "))
+                                            {
+                                                div()
+                                                    .flex()
+                                                    .items_start()
+                                                    .gap(px(8.0))
+                                                    .child(
+                                                        div()
+                                                            .mt(px(6.0))
+                                                            .size(px(5.0))
+                                                            .flex_shrink_0()
+                                                            .rounded(px(999.0))
+                                                            .bg(Theme::primary_indigo_hover()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .text_xs()
+                                                            .text_color(Theme::text_secondary())
+                                                            .child(
+                                                                bullet
+                                                                    .trim()
+                                                                    .replace("**", "")
+                                                                    .replace('`', ""),
+                                                            ),
+                                                    )
+                                                    .into_any_element()
+                                            } else {
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(Theme::text_secondary())
+                                                    .child(line.replace("**", "").replace('`', ""))
+                                                    .into_any_element()
+                                            }
+                                        }))
+                                        .into_any_element()
+                                }),
+                        ),
+                )
+                // Info / Progress / Error Box
+                .when_some(app.update_error.clone(), |d, err| {
+                    d.child(
+                        div()
+                            .px(px(12.0))
+                            .py(px(9.0))
+                            .rounded(px(9.0))
+                            .bg(Theme::danger_soft())
+                            .border_1()
+                            .border_color(Theme::danger())
+                            .text_xs()
+                            .text_color(Theme::danger())
+                            .child(err),
+                    )
+                })
+                .when(downloading, |d| {
+                    d.child(
+                        div()
+                            .px(px(12.0))
+                            .py(px(9.0))
+                            .rounded(px(9.0))
+                            .bg(Theme::info_soft())
+                            .border_1()
+                            .border_color(Theme::info())
+                            .text_xs()
+                            .text_color(Theme::info())
+                            .child(tr(
+                                lang,
+                                "Lade Update herunter und prüfe Integrität... Die App startet danach automatisch neu.",
+                                "Downloading update and verifying integrity... The app will restart automatically afterwards.",
+                            )),
+                    )
+                })
+                // Footer Buttons
+                .child(
+                    div()
+                        .pt(px(4.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(Theme::text_muted())
+                                .child(tr(
+                                    lang,
+                                    "Deine Playlisten bleiben unverändert erhalten.",
+                                    "Your playlists and settings remain untouched.",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("modal-update-later")
+                                        .px(px(15.0))
+                                        .py(px(9.0))
+                                        .rounded(px(10.0))
+                                        .bg(Theme::bg_surface_elevated())
+                                        .border_1()
+                                        .border_color(Theme::border_subtle())
+                                        .when(!downloading, |b| {
+                                            b.hover(|s| s.bg(Theme::bg_surface_hover()))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.close_modal(cx);
+                                                }))
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(Theme::text_secondary())
+                                        .child(tr(lang, "Später", "Later")),
+                                )
+                                .child(
+                                    div()
+                                        .id("modal-update-install")
+                                        .px(px(16.0))
+                                        .py(px(9.0))
+                                        .rounded(px(10.0))
+                                        .bg(if downloading {
+                                            Theme::primary_indigo_soft()
+                                        } else {
+                                            Theme::primary_indigo()
+                                        })
+                                        .when(!downloading, |b| {
+                                            b.hover(|s| s.bg(Theme::primary_indigo_hover()))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.start_update_install(cx);
+                                                }))
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(gpui::white())
+                                        .child(icon(
+                                            "icons/download.svg",
+                                            13.0,
+                                            gpui::white().into(),
+                                        ))
+                                        .child(if downloading {
+                                            tr(lang, "Installiere...", "Installing...")
+                                        } else {
+                                            tr(
+                                                lang,
+                                                "Aktualisieren & neu starten",
+                                                "Update & Restart",
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 

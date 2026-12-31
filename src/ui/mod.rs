@@ -22,6 +22,10 @@ use crate::ui::modals::render_modal_overlay;
 use crate::ui::player_view::render_player_view;
 use crate::ui::playlist_view::{render_playlist_detail_view, render_playlists_grid_view};
 use crate::ui::text_input::{TextInput, TextInputEvent};
+use crate::updater::{
+    UpdateReleaseInfo, check_for_update, cleanup_stale_update_dirs, download_and_verify_installer,
+    format_bytes_mb, launch_silent_installer, release_notes_preview,
+};
 use crate::youtube::{
     ensure_channel_avatar_cached, ensure_thumbnail_cached, ensure_url_image_cached,
     fetch_single_video, fetch_youtube_playlist, is_trusted_youtube_avatar_url,
@@ -233,6 +237,7 @@ pub enum ActiveModal {
         folder_name: String,
         playlist_count: usize,
     },
+    UpdateNotes,
 }
 
 pub struct AppView {
@@ -272,6 +277,11 @@ pub struct AppView {
     last_bounds_save: Instant,
 
     pub active_modal: Option<ActiveModal>,
+    pub update_available: Option<UpdateReleaseInfo>,
+    pub update_banner_dismissed: bool,
+    pub update_downloading: bool,
+    pub update_error: Option<String>,
+    pub update_notes_scroll_handle: ScrollHandle,
     pub modal_folder_id: Option<String>,
     pub modal_folder_dropdown_open: bool,
     pub modal_folder_scroll_handle: ScrollHandle,
@@ -415,6 +425,11 @@ impl AppView {
             scroll_anim_seq: 0,
             last_bounds_save: Instant::now(),
             active_modal: None,
+            update_available: None,
+            update_banner_dismissed: false,
+            update_downloading: false,
+            update_error: None,
+            update_notes_scroll_handle: ScrollHandle::new(),
             modal_folder_id: None,
             modal_folder_dropdown_open: false,
             modal_folder_scroll_handle: ScrollHandle::new(),
@@ -457,15 +472,17 @@ impl AppView {
         // Start event-driven IPC listener for WebView2 -> GPUI updates (0 wakeups when idle)
         app.start_ipc_listener(window, cx);
 
-        // Clean up stale temp WebView2 dirs + leftover orphaned thumbnails in background
+        // Clean up stale temp WebView2/update dirs + leftover orphaned thumbnails in background
         cx.background_executor()
             .spawn(async move {
                 cleanup_stale_webview_dirs();
+                cleanup_stale_update_dirs();
             })
             .detach();
         app.prune_unused_thumbnails(cx);
         app.prefetch_all_playlist_covers(cx);
         app.prefetch_selected_thumbnails(cx);
+        app.schedule_startup_update_check(cx);
 
         app
     }
@@ -2595,11 +2612,118 @@ impl AppView {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if self.active_modal.as_ref().is_some_and(|m| matches!(m, ActiveModal::UpdateNotes))
+            && self.update_downloading
+        {
+            return;
+        }
         self.active_modal = None;
         self.modal_folder_id = None;
         self.modal_folder_dropdown_open = false;
         self.modal_error = None;
         cx.notify();
+    }
+
+    fn schedule_startup_update_check(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { check_for_update() })
+                .await;
+            if let Ok(Some(release)) = result {
+                let _ = weak.update(cx, |this, cx| {
+                    this.update_available = Some(release);
+                    this.update_banner_dismissed = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_update_notes_modal(&mut self, cx: &mut Context<Self>) {
+        if self.update_available.is_none() {
+            return;
+        }
+        self.hide_webview();
+        self.update_error = None;
+        self.active_modal = Some(ActiveModal::UpdateNotes);
+        cx.notify();
+    }
+
+    pub fn dismiss_update_banner(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        self.update_banner_dismissed = true;
+        cx.notify();
+    }
+
+    pub fn start_update_install(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        let Some(info) = self.update_available.clone() else {
+            return;
+        };
+
+        self.update_downloading = true;
+        self.update_error = None;
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let download_res = cx
+                .background_executor()
+                .spawn(async move { download_and_verify_installer(&info) })
+                .await;
+
+            let _ = weak.update(cx, |this, cx| {
+                let lang = this.lang();
+                match download_res {
+                    Ok(installer_path) => {
+                        match launch_silent_installer(&installer_path) {
+                            Ok(()) => {
+                                // Flush library and close WebView2 cleanly before exiting so Inno Setup
+                                // can replace VYTP.exe immediately and auto-relaunch the new version.
+                                this.persist_current_timestamp(false);
+                                let _ = flush_library(&this.library, true);
+                                this.unsaved_changes.set(false);
+                                this.pause_and_hide_webview();
+                                this.embedded_player = None;
+                                cx.quit();
+                            }
+                            Err(_) => {
+                                if let Some(parent) = installer_path.parent() {
+                                    let _ = std::fs::remove_dir_all(parent);
+                                }
+                                this.update_downloading = false;
+                                this.update_error = Some(
+                                    tr(
+                                        lang,
+                                        "Update abgebrochen oder UAC-Freigabe verweigert.",
+                                        "Update cancelled or administrator approval declined.",
+                                    )
+                                    .to_string(),
+                                );
+                                cx.notify();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        this.update_downloading = false;
+                        this.update_error = Some(match lang {
+                            AppLanguage::De => format!("Update fehlgeschlagen: {}", err),
+                            AppLanguage::En => format!("Update failed: {}", err),
+                        });
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn submit_active_modal(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -2938,6 +3062,9 @@ impl AppView {
                 })
                 .detach();
             }
+            ActiveModal::UpdateNotes => {
+                self.start_update_install(cx);
+            }
         }
     }
 
@@ -3223,6 +3350,16 @@ impl Render for AppView {
         let active_toast = self.step_toast_animation(window);
         self.step_ui_animations(window);
         let toast_overlay = render_toast_overlay(active_toast, self.busy_label.clone(), lang, cx);
+        let update_banner = if !self.update_banner_dismissed
+            && !self.app_fullscreen
+            && matches!(self.screen, Screen::Playlists | Screen::PlaylistDetail)
+        {
+            self.update_available
+                .as_ref()
+                .map(|info| render_update_banner(info, self.update_downloading, self.update_error.as_deref(), lang, cx))
+        } else {
+            None
+        };
         let is_maximized = window.is_maximized();
         let is_any_drag_active =
             self.scrollbar_drag.is_some() || self.seek_dragging || self.volume_dragging;
@@ -3385,10 +3522,209 @@ impl Render for AppView {
                         }
                         Screen::Player => render_player_view(self, cx).into_any_element(),
                     })
+                    .when_some(update_banner, |d, banner| d.child(banner))
                     .when_some(toast_overlay, |d, toast| d.child(toast))
                     .when_some(modal, |d, m| d.child(m)),
             )
     }
+}
+
+fn render_update_banner(
+    info: &UpdateReleaseInfo,
+    downloading: bool,
+    error: Option<&str>,
+    lang: AppLanguage,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement + use<> {
+    let preview = release_notes_preview(&info.release_notes);
+    let size_label = format_bytes_mb(info.installer_size);
+    let version_text = match lang {
+        AppLanguage::De => format!("Update v{} verfügbar", info.version),
+        AppLanguage::En => format!("Update v{} available", info.version),
+    };
+    let sub_text = if let Some(err) = error {
+        err.to_string()
+    } else if downloading {
+        tr(
+            lang,
+            "Lade Installer herunter und prüfe Integrität...",
+            "Downloading installer and verifying integrity...",
+        )
+        .to_string()
+    } else if let Some(line) = preview {
+        if size_label.is_empty() {
+            line
+        } else {
+            format!("{} • {}", line, size_label)
+        }
+    } else if !size_label.is_empty() {
+        match lang {
+            AppLanguage::De => format!("Bereit zur automatischen Installation ({})", size_label),
+            AppLanguage::En => format!("Ready for automatic installation ({})", size_label),
+        }
+    } else {
+        tr(
+            lang,
+            "Bereit zur automatischen Installation",
+            "Ready for automatic installation",
+        )
+        .to_string()
+    };
+
+    div()
+        .absolute()
+        .bottom(px(18.0))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .px(px(24.0))
+        .child(
+            div()
+                .id("update-floating-banner")
+                .occlude()
+                .max_w(px(640.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(14.0))
+                .bg(Theme::bg_surface_elevated())
+                .border_1()
+                .border_color(if error.is_some() {
+                    Theme::danger()
+                } else {
+                    Theme::primary_indigo_border()
+                })
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .size(px(32.0))
+                        .flex_shrink_0()
+                        .rounded(px(10.0))
+                        .bg(Theme::primary_indigo_soft())
+                        .border_1()
+                        .border_color(Theme::primary_indigo_border())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(
+                            "icons/sparkles.svg",
+                            15.0,
+                            Theme::primary_indigo_hover(),
+                        )),
+                )
+                .child(
+                    div()
+                        .id("update-banner-open-notes")
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_notes_modal(cx);
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(Theme::text_primary())
+                                .truncate()
+                                .child(version_text),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(if error.is_some() {
+                                    Theme::danger()
+                                } else {
+                                    Theme::text_secondary()
+                                })
+                                .truncate()
+                                .child(sub_text),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .id("update-banner-notes-btn")
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(Theme::bg_surface())
+                                .border_1()
+                                .border_color(Theme::border_subtle())
+                                .hover(|s| {
+                                    s.bg(Theme::bg_surface_hover())
+                                        .border_color(Theme::border_hover())
+                                })
+                                .cursor_pointer()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Theme::text_secondary())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_update_notes_modal(cx);
+                                }))
+                                .child("Release Notes"),
+                        )
+                        .child(
+                            div()
+                                .id("update-banner-install-btn")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(if downloading {
+                                    Theme::primary_indigo_soft()
+                                } else {
+                                    Theme::primary_indigo()
+                                })
+                                .when(!downloading, |d| {
+                                    d.hover(|s| s.bg(Theme::primary_indigo_hover()))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_update_install(cx);
+                                        }))
+                                })
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::white())
+                                .child(icon("icons/download.svg", 12.0, gpui::white().into()))
+                                .child(if downloading {
+                                    tr(lang, "Lade...", "Downloading...")
+                                } else {
+                                    tr(lang, "Aktualisieren", "Update")
+                                }),
+                        )
+                        .when(!downloading, |d| {
+                            d.child(
+                                div()
+                                    .id("update-banner-dismiss-btn")
+                                    .size(px(26.0))
+                                    .rounded(px(7.0))
+                                    .hover(|s| s.bg(Theme::bg_surface_hover()))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.dismiss_update_banner(cx);
+                                    }))
+                                    .child(icon("icons/x.svg", 13.0, Theme::text_muted())),
+                            )
+                        }),
+                ),
+        )
 }
 
 fn render_custom_titlebar(

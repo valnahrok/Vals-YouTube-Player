@@ -7,6 +7,7 @@ mod player_bridge;
 mod storage;
 mod theme;
 mod ui;
+mod updater;
 mod youtube;
 
 use assets::AppAssets;

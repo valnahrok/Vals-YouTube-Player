@@ -1,0 +1,672 @@
+use anyhow::{Context, Result, anyhow};
+use reqwest::blocking::{Client, Response};
+use serde::Deserialize;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+use url::Url;
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const GITHUB_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/valnahrok/Vals-YouTube-Player/releases/latest";
+const UPDATE_USER_AGENT: &str = concat!("VYTP/", env!("CARGO_PKG_VERSION"));
+const MAX_RELEASE_JSON_BYTES: usize = 512 * 1024;
+const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
+const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
+const TEMP_DIR_PREFIX: &str = "vytp-update-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateReleaseInfo {
+    pub version: String,
+    pub release_notes: String,
+    pub installer_name: String,
+    pub installer_url: String,
+    pub installer_size: u64,
+    pub checksums_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+}
+
+fn shared_update_client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        Client::builder()
+            .user_agent(UPDATE_USER_AGENT)
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| Client::new())
+    })
+}
+
+/// Validates that a download URL strictly uses HTTPS and points to an official GitHub host.
+pub fn is_trusted_github_download_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "github.com"
+            | "objects.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+            | "github-releases.githubusercontent.com"
+    )
+}
+
+/// Parses a semantic version like `v1.2.3`, `1.2.3`, or `1.2` into `(major, minor, patch)`.
+/// Returns `None` for non-version tags (e.g. `"release"`).
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let core = stripped.split(['-', '+']).next()?.trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// Returns `true` if `candidate` is strictly newer than `current`.
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (parse_semver(current), parse_semver(candidate)) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+/// Formats a byte size cleanly for the update UI (e.g. `7.3 MB`).
+pub fn format_bytes_mb(bytes: u64) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    format!("{:.1} MB", mb)
+}
+
+fn read_bounded_response(resp: Response, max_bytes: usize) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut limited = resp.take((max_bytes + 1) as u64);
+    limited.read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(anyhow!("Antwort überschreitet das Sicherheitslimit"));
+    }
+    Ok(buf)
+}
+
+fn sanitize_release_notes(raw: Option<String>) -> String {
+    raw.unwrap_or_default()
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
+}
+
+/// Extracts a concise single-line preview from release notes for the compact update banner.
+pub fn release_notes_preview(notes: &str) -> Option<String> {
+    for line in notes.lines() {
+        let cleaned = line
+            .trim()
+            .trim_start_matches('#')
+            .trim_start_matches(['-', '*', '•'])
+            .trim()
+            .replace("**", "")
+            .replace('`', "");
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
+/// Checks GitHub Releases for a newer stable version with a `VYTP-Setup.exe` asset.
+/// Returns `Ok(None)` when already up to date or no matching installer asset is published.
+pub fn check_for_update() -> Result<Option<UpdateReleaseInfo>> {
+    let resp = shared_update_client()
+        .get(GITHUB_LATEST_RELEASE_URL)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .context("GitHub-Update-Prüfung fehlgeschlagen")?;
+
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+
+    let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES)?;
+    let release: GitHubRelease =
+        serde_json::from_slice(&bytes).context("Ungültige GitHub-Release-Antwort")?;
+
+    Ok(select_update_from_release(release, CURRENT_VERSION))
+}
+
+fn select_update_from_release(
+    release: GitHubRelease,
+    current_version: &str,
+) -> Option<UpdateReleaseInfo> {
+    if release.draft || release.prerelease {
+        return None;
+    }
+    let parsed = parse_semver(&release.tag_name)?;
+    if !is_newer_version(current_version, &release.tag_name) {
+        return None;
+    }
+
+    // Prefer exact `VYTP-Setup.exe`, fall back to any `*Setup*.exe` asset
+    let installer = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("VYTP-Setup.exe"))
+        .or_else(|| {
+            release.assets.iter().find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower.ends_with(".exe") && lower.contains("setup")
+            })
+        })?;
+
+    if !is_trusted_github_download_url(&installer.browser_download_url) {
+        return None;
+    }
+    if installer.size > MAX_INSTALLER_BYTES {
+        return None;
+    }
+
+    let checksums_url = release
+        .assets
+        .iter()
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower == "sha256sums.txt" || lower == "sha256sums"
+        })
+        .map(|a| a.browser_download_url.clone())
+        .filter(|u| is_trusted_github_download_url(u));
+
+    let version = format!("{}.{}.{}", parsed.0, parsed.1, parsed.2);
+
+    Some(UpdateReleaseInfo {
+        version,
+        release_notes: sanitize_release_notes(release.body),
+        installer_name: installer.name.clone(),
+        installer_url: installer.browser_download_url.clone(),
+        installer_size: installer.size,
+        checksums_url,
+    })
+}
+
+/// Parses a standard `SHA256SUMS.txt` (`<64-hex>  <filename>`) and extracts the digest for `asset_name`.
+pub fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String> {
+    for raw_line in content.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(file_part) = parts.next() else {
+            continue;
+        };
+        let clean_name = file_part
+            .trim_start_matches('*')
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(file_part);
+        if clean_name.eq_ignore_ascii_case(asset_name)
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Downloads the installer to a dedicated temporary directory, verifies the Windows PE header,
+/// enforces the size cap, and verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published.
+pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf> {
+    if !is_trusted_github_download_url(&info.installer_url) {
+        return Err(anyhow!("Nicht vertrauenswürdige Download-URL"));
+    }
+
+    let expected_sha256 = if let Some(cs_url) = info.checksums_url.as_deref() {
+        if !is_trusted_github_download_url(cs_url) {
+            return Err(anyhow!("Nicht vertrauenswürdige Checksum-URL"));
+        }
+        let cs_resp = shared_update_client()
+            .get(cs_url)
+            .send()
+            .context("SHA256SUMS.txt konnte nicht geladen werden")?;
+        if !cs_resp.status().is_success() {
+            return Err(anyhow!(
+                "SHA256SUMS.txt lieferte HTTP {}",
+                cs_resp.status()
+            ));
+        }
+        let cs_bytes = read_bounded_response(cs_resp, MAX_CHECKSUMS_BYTES)?;
+        let cs_text = String::from_utf8_lossy(&cs_bytes);
+        let parsed = parse_sha256_for_asset(&cs_text, &info.installer_name)
+            .ok_or_else(|| anyhow!("Kein gültiger SHA-256-Eintrag für {}", info.installer_name))?;
+        Some(parsed)
+    } else {
+        None
+    };
+
+    let update_dir = std::env::temp_dir().join(format!(
+        "{}{}-{}",
+        TEMP_DIR_PREFIX,
+        info.version,
+        std::process::id()
+    ));
+    fs::create_dir_all(&update_dir).context("Temp-Ordner konnte nicht erstellt werden")?;
+
+    let safe_filename = info
+        .installer_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect::<String>();
+    let target_name = if safe_filename.ends_with(".exe") {
+        safe_filename
+    } else {
+        "VYTP-Setup.exe".to_string()
+    };
+    let installer_path = update_dir.join(target_name);
+
+    let mut resp = shared_update_client()
+        .get(&info.installer_url)
+        .send()
+        .context("Installer-Download fehlgeschlagen")?;
+    if !resp.status().is_success() {
+        let _ = fs::remove_dir_all(&update_dir);
+        return Err(anyhow!("Download lieferte HTTP {}", resp.status()));
+    }
+    if !is_trusted_github_download_url(resp.url().as_str()) {
+        let _ = fs::remove_dir_all(&update_dir);
+        return Err(anyhow!("Weiterleitung auf nicht vertrauenswürdigen Host"));
+    }
+
+    let write_res: Result<(u64, String, [u8; 2])> = (|| {
+        let mut file = File::create(&installer_path)?;
+        let mut hasher = Sha256::new();
+        let mut chunk = [0u8; 32 * 1024];
+        let mut total_written: u64 = 0;
+        let mut magic = [0u8; 2];
+        let mut magic_filled = 0usize;
+
+        loop {
+            let n = resp.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            total_written = total_written.saturating_add(n as u64);
+            if total_written > MAX_INSTALLER_BYTES {
+                return Err(anyhow!("Installer überschreitet das maximale Größenlimit"));
+            }
+            if magic_filled < 2 {
+                let take = (2 - magic_filled).min(n);
+                magic[magic_filled..magic_filled + take].copy_from_slice(&chunk[..take]);
+                magic_filled += take;
+            }
+            hasher.update(&chunk[..n]);
+            file.write_all(&chunk[..n])?;
+        }
+        file.flush()?;
+        Ok((total_written, hasher.finalize_hex(), magic))
+    })();
+
+    let (total_written, actual_hash, magic) = match write_res {
+        Ok(v) => v,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&update_dir);
+            return Err(err);
+        }
+    };
+
+    if total_written < 1024 || magic != *b"MZ" {
+        let _ = fs::remove_dir_all(&update_dir);
+        return Err(anyhow!("Heruntergeladene Datei ist kein gültiger Windows-Installer"));
+    }
+
+    if info.installer_size > 0 && total_written != info.installer_size {
+        let _ = fs::remove_dir_all(&update_dir);
+        return Err(anyhow!("Dateigröße weicht vom GitHub-Release ab"));
+    }
+
+    if let Some(expected) = expected_sha256
+        && actual_hash != expected
+    {
+        let _ = fs::remove_dir_all(&update_dir);
+        return Err(anyhow!("SHA-256-Prüfsumme stimmt nicht überein"));
+    }
+
+    Ok(installer_path)
+}
+
+/// Launches the verified Inno Setup installer elevated via Win32 `ShellExecuteW` (`runas`)
+/// in silent mode with `/LaunchApp=1` so the updated app automatically restarts upon completion.
+pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows_core::PCWSTR;
+
+    let to_wide = |s: &std::ffi::OsStr| -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    };
+
+    let verb = to_wide(std::ffi::OsStr::new("runas"));
+    let file = to_wide(installer_path.as_os_str());
+    let params = to_wide(std::ffi::OsStr::new(
+        "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART /LaunchApp=1",
+    ));
+
+    let ret = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+
+    // Per Win32 docs, ShellExecuteW returns a value > 32 on success.
+    let code = ret.0 as isize;
+    if code <= 32 {
+        return Err(anyhow!(
+            "Installer konnte nicht gestartet werden (Win32-Code {})",
+            code
+        ));
+    }
+    Ok(())
+}
+
+/// Cleans up leftover temporary update download folders from previous sessions.
+pub fn cleanup_stale_update_dirs() {
+    let temp = std::env::temp_dir();
+    let Ok(entries) = fs::read_dir(&temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with(TEMP_DIR_PREFIX) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+// --- Zero-dependency FIPS 180-4 SHA-256 implementation ---
+
+struct Sha256 {
+    state: [u32; 8],
+    buffer: [u8; 64],
+    buffer_len: usize,
+    total_bits: u64,
+}
+
+impl Sha256 {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buffer: [0u8; 64],
+            buffer_len: 0,
+            total_bits: 0,
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bits = self.total_bits.wrapping_add((data.len() as u64).wrapping_mul(8));
+
+        if self.buffer_len > 0 {
+            let need = 64 - self.buffer_len;
+            let take = need.min(data.len());
+            self.buffer[self.buffer_len..self.buffer_len + take].copy_from_slice(&data[..take]);
+            self.buffer_len += take;
+            data = &data[take..];
+            if self.buffer_len == 64 {
+                let block = self.buffer;
+                self.compress(&block);
+                self.buffer_len = 0;
+            }
+        }
+
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+
+        if !data.is_empty() {
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buffer_len = data.len();
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            let j = i * 4;
+            w[i] = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(Self::K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        self.state[0] = self.state[0].wrapping_add(a);
+        self.state[1] = self.state[1].wrapping_add(b);
+        self.state[2] = self.state[2].wrapping_add(c);
+        self.state[3] = self.state[3].wrapping_add(d);
+        self.state[4] = self.state[4].wrapping_add(e);
+        self.state[5] = self.state[5].wrapping_add(f);
+        self.state[6] = self.state[6].wrapping_add(g);
+        self.state[7] = self.state[7].wrapping_add(h);
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_bits;
+        self.buffer[self.buffer_len] = 0x80;
+        self.buffer_len += 1;
+        if self.buffer_len > 56 {
+            for b in &mut self.buffer[self.buffer_len..64] {
+                *b = 0;
+            }
+            let block = self.buffer;
+            self.compress(&block);
+            self.buffer = [0u8; 64];
+            self.buffer_len = 0;
+        }
+        for b in &mut self.buffer[self.buffer_len..56] {
+            *b = 0;
+        }
+        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buffer;
+        self.compress(&block);
+
+        let mut out = String::with_capacity(64);
+        for word in self.state {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{:08x}", word);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_compares_semver_safely() {
+        assert_eq!(parse_semver("1.0.0"), Some((1, 0, 0)));
+        assert_eq!(parse_semver("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_semver("V2.4"), Some((2, 4, 0)));
+        assert_eq!(parse_semver("release"), None);
+        assert_eq!(parse_semver("v1.2.3.4"), None);
+
+        assert!(is_newer_version("1.0.0", "v1.0.1"));
+        assert!(is_newer_version("1.0.0", "v1.1.0"));
+        assert!(is_newer_version("1.9.9", "v2.0.0"));
+        assert!(!is_newer_version("1.0.0", "v1.0.0"));
+        assert!(!is_newer_version("1.2.0", "v1.1.9"));
+        assert!(!is_newer_version("1.0.0", "release"));
+    }
+
+    #[test]
+    fn validates_trusted_github_download_urls() {
+        assert!(is_trusted_github_download_url(
+            "https://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/VYTP-Setup.exe"
+        ));
+        assert!(is_trusted_github_download_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/12345"
+        ));
+        assert!(!is_trusted_github_download_url(
+            "http://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/VYTP-Setup.exe"
+        ));
+        assert!(!is_trusted_github_download_url(
+            "https://evil.example.com/VYTP-Setup.exe"
+        ));
+    }
+
+    #[test]
+    fn computes_nist_sha256_vectors_accurately() {
+        let h_empty = Sha256::new().finalize_hex();
+        assert_eq!(
+            h_empty,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+
+        let mut h_abc = Sha256::new();
+        h_abc.update(b"abc");
+        assert_eq!(
+            h_abc.finalize_hex(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        let mut h_multi = Sha256::new();
+        h_multi.update(b"abcdbcdecdefdefgefghfghighijhijk");
+        h_multi.update(b"ijkljklmklmnlmnomnopnopq");
+        assert_eq!(
+            h_multi.finalize_hex(),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn parses_sha256sums_and_selects_valid_release() {
+        let sums = "\u{feff}BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  VYTP-Setup.exe\n";
+        assert_eq!(
+            parse_sha256_for_asset(sums, "VYTP-Setup.exe").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+
+        let rel = GitHubRelease {
+            tag_name: "v1.1.0".to_string(),
+            body: Some("## What's New\r\n- Silent Auto-Update\r\n- Performance boost".to_string()),
+            draft: false,
+            prerelease: false,
+            assets: vec![
+                GitHubAsset {
+                    name: "VYTP-Setup.exe".to_string(),
+                    browser_download_url: "https://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/VYTP-Setup.exe".to_string(),
+                    size: 7_500_000,
+                },
+                GitHubAsset {
+                    name: "SHA256SUMS.txt".to_string(),
+                    browser_download_url: "https://github.com/valnahrok/Vals-YouTube-Player/releases/download/v1.1.0/SHA256SUMS.txt".to_string(),
+                    size: 84,
+                },
+            ],
+        };
+        let picked = select_update_from_release(rel, "1.0.0").expect("should select v1.1.0");
+        assert_eq!(picked.version, "1.1.0");
+        assert!(picked.checksums_url.is_some());
+        assert_eq!(
+            release_notes_preview(&picked.release_notes).as_deref(),
+            Some("What's New")
+        );
+    }
+}
