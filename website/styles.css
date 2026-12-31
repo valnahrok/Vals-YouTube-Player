@@ -130,6 +130,11 @@ code {
   font-weight: 700;
   font-size: 0.95rem;
   letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.brand-name {
+  white-space: nowrap;
 }
 
 .brand-icon {
@@ -985,6 +990,6 @@ kbd {
     padding-top: 48px;
   }
   .brand-name {
-    font-size: 0.86rem;
+    display: none;
   }
 }
