@@ -1,3 +1,4 @@
+use crate::models::AppLanguage;
 use anyhow::{Context, Result, anyhow};
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
@@ -137,12 +138,73 @@ fn sanitize_release_notes(raw: Option<String>) -> String {
         .to_string()
 }
 
-/// Extracts a concise single-line preview from release notes for the compact update banner.
-pub fn release_notes_preview(notes: &str) -> Option<String> {
+/// Extracts the language-specific section when a release body contains `## Deutsch` / `## English`
+/// headings; otherwise falls back to returning the full release notes unchanged.
+pub fn localized_release_notes<'a>(notes: &'a str, lang: AppLanguage) -> String {
+    let mut en_lines: Vec<&'a str> = Vec::new();
+    let mut de_lines: Vec<&'a str> = Vec::new();
+    let mut active: Option<AppLanguage> = None;
+
     for line in notes.lines() {
-        let cleaned = line
-            .trim()
+        let trimmed = line.trim();
+        let heading = trimmed
             .trim_start_matches('#')
+            .trim()
+            .to_ascii_lowercase();
+        if trimmed.starts_with('#') {
+            if matches!(heading.as_str(), "deutsch" | "german" | "de")
+                || heading.starts_with("deutsch ")
+                || heading.starts_with("neu in ")
+            {
+                active = Some(AppLanguage::De);
+                continue;
+            }
+            if matches!(heading.as_str(), "english" | "englisch" | "en")
+                || heading.starts_with("english ")
+                || heading.starts_with("what's new")
+            {
+                active = Some(AppLanguage::En);
+                continue;
+            }
+        }
+        match active {
+            Some(AppLanguage::De) => de_lines.push(line),
+            Some(AppLanguage::En) => en_lines.push(line),
+            None => {}
+        }
+    }
+
+    if !en_lines.is_empty() && !de_lines.is_empty() {
+        let chosen = match lang {
+            AppLanguage::De => de_lines,
+            AppLanguage::En => en_lines,
+        };
+        return chosen.join("\n").trim().to_string();
+    }
+
+    notes.trim().to_string()
+}
+
+/// Extracts a concise single-line preview from release notes for the compact update banner.
+/// Prefers the first content/bullet line over generic section headings like `## What's New`.
+pub fn release_notes_preview(notes: &str, lang: AppLanguage) -> Option<String> {
+    let localized = localized_release_notes(notes, lang);
+    let mut fallback_heading: Option<String> = None;
+    for line in localized.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if fallback_heading.is_none() {
+                let h = trimmed.trim_start_matches('#').trim().replace("**", "");
+                if !h.is_empty() {
+                    fallback_heading = Some(h);
+                }
+            }
+            continue;
+        }
+        let cleaned = trimmed
             .trim_start_matches(['-', '*', '•'])
             .trim()
             .replace("**", "")
@@ -151,7 +213,7 @@ pub fn release_notes_preview(notes: &str) -> Option<String> {
             return Some(cleaned);
         }
     }
-    None
+    fallback_heading
 }
 
 /// Checks GitHub Releases for a newer stable version with a `VYTP-Setup.exe` asset.
@@ -673,8 +735,29 @@ mod tests {
         assert_eq!(picked.installer_name, "VYTP_1.1.0_x64.exe");
         assert!(picked.checksums_url.is_some());
         assert_eq!(
-            release_notes_preview(&picked.release_notes).as_deref(),
-            Some("What's New")
+            release_notes_preview(&picked.release_notes, AppLanguage::En).as_deref(),
+            Some("Silent Auto-Update")
+        );
+    }
+
+    #[test]
+    fn extracts_localized_release_notes_for_de_and_en() {
+        let bilingual = "## Deutsch\n- Neues Dashboard\n- SQLite-Datenbank\n\n## English\n- New Dashboard\n- SQLite Database";
+        assert_eq!(
+            localized_release_notes(bilingual, AppLanguage::De),
+            "- Neues Dashboard\n- SQLite-Datenbank"
+        );
+        assert_eq!(
+            localized_release_notes(bilingual, AppLanguage::En),
+            "- New Dashboard\n- SQLite Database"
+        );
+        assert_eq!(
+            release_notes_preview(bilingual, AppLanguage::De).as_deref(),
+            Some("Neues Dashboard")
+        );
+        assert_eq!(
+            release_notes_preview(bilingual, AppLanguage::En).as_deref(),
+            Some("New Dashboard")
         );
     }
 }

@@ -7,7 +7,10 @@ use crate::models::{
 use crate::storage::cached_thumbnail_if_exists;
 use crate::theme::Theme;
 use crate::ui::image_cache::LruImageCache;
-use crate::ui::sidebar::{animated_sidebar_width, render_folders_sidebar};
+use crate::ui::sidebar::{
+    animated_sidebar_width, render_anchored_tooltip, render_folders_sidebar,
+    resolve_sidebar_rail_tooltip,
+};
 use crate::ui::{
     AppTooltipTarget, AppView, PlaylistSourceFilter, ScrollbarTarget, VideoFilter,
 };
@@ -582,39 +585,7 @@ pub fn render_playlists_grid_view(
         )
         // Unified Anchored Hover Tooltip Overlay (renders over Sidebar Rail AND Playlist Cards without clipping)
         .when_some(grid_tooltip_overlay, |d, (left, top, title, sub)| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .px(px(11.0))
-                    .py(px(7.0))
-                    .rounded(px(9.0))
-                    .bg(Theme::bg_surface_elevated())
-                    .border_1()
-                    .border_color(Theme::border_strong())
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(Theme::text_primary())
-                            .whitespace_nowrap()
-                            .child(title),
-                    )
-                    .when(!sub.is_empty(), |box_el| {
-                        box_el.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(Theme::text_secondary())
-                                .whitespace_nowrap()
-                                .child(sub),
-                        )
-                    }),
-            )
+            d.child(render_anchored_tooltip(left, top, title, sub))
         })
         .into_any_element()
 }
@@ -1366,7 +1337,6 @@ pub fn render_playlist_detail_view(
     let is_live_only = stats.is_live_only;
     let can_reset_watched = stats.has_resettable;
     let is_yt = playlist.is_youtube_imported();
-    let active_tooltip = app.active_tooltip;
 
     let root_bounds_cell = app.detail_root_bounds.clone();
     let show_detail_scroll_top =
@@ -1432,30 +1402,7 @@ pub fn render_playlist_detail_view(
         });
 
     // Resolve anchored tooltip for the Sidebar (Collapsed Rail & Expanded Header/Sync Buttons)
-    let detail_tooltip_overlay: Option<(f32, f32, String, String)> =
-        if active_tooltip == Some(AppTooltipTarget::SidebarRail) {
-            app.detail_root_bounds.get().and_then(|root_b| {
-                let root_x = f32::from(root_b.origin.x);
-                let root_y = f32::from(root_b.origin.y);
-                let root_w = f32::from(root_b.size.width);
-                let root_h = f32::from(root_b.size.height);
-                app.grid_tooltip_btn_bounds
-                    .zip(app.active_tooltip_custom.clone())
-                    .map(|(btn, (title, sub))| {
-                        let btn_right =
-                            (f32::from(btn.origin.x) - root_x) + f32::from(btn.size.width);
-                        let btn_center_y =
-                            (f32::from(btn.origin.y) - root_y) + f32::from(btn.size.height) * 0.5;
-                        let est_h = if sub.is_empty() { 32.0_f32 } else { 50.0_f32 };
-                        let left = (btn_right + 10.0).min((root_w - 220.0).max(12.0));
-                        let top = (btn_center_y - est_h * 0.5)
-                            .clamp(10.0, (root_h - est_h - 10.0).max(10.0));
-                        (left, top, title, sub)
-                    })
-            })
-        } else {
-            None
-        };
+    let detail_tooltip_overlay = resolve_sidebar_rail_tooltip(app, app.detail_root_bounds.get());
 
     div()
         .relative()
@@ -1925,39 +1872,7 @@ pub fn render_playlist_detail_view(
         )
         // Unified Anchored Hover Tooltip Overlay (renders over Sidebar Rail AND Detail Action Buttons without clipping)
         .when_some(detail_tooltip_overlay, |d, (left, top, title, sub)| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .px(px(11.0))
-                    .py(px(7.0))
-                    .rounded(px(9.0))
-                    .bg(Theme::bg_surface_elevated())
-                    .border_1()
-                    .border_color(Theme::border_strong())
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(Theme::text_primary())
-                            .whitespace_nowrap()
-                            .child(title),
-                    )
-                    .when(!sub.is_empty(), |box_el| {
-                        box_el.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(Theme::text_secondary())
-                                .whitespace_nowrap()
-                                .child(sub),
-                        )
-                    }),
-            )
+            d.child(render_anchored_tooltip(left, top, title, sub))
         })
         .into_any_element()
 }

@@ -538,6 +538,8 @@ pub struct LibraryData {
     pub preferred_quality: String,
     #[serde(default)]
     pub language: AppLanguage,
+    #[serde(default)]
+    pub user_name: String,
 }
 
 impl LibraryData {
@@ -660,8 +662,60 @@ impl Default for LibraryData {
             playlist_sort_mode: PlaylistSortMode::Manual,
             preferred_quality: default_preferred_quality(),
             language: AppLanguage::De,
+            user_name: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatchStatsRange {
+    #[default]
+    Days7,
+    Days30,
+    Months12,
+    Years,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchHistoryEntry {
+    pub id: i64,
+    pub playlist_id: Option<String>,
+    pub playlist_name: String,
+    pub video_id: String,
+    pub title: String,
+    pub channel: String,
+    pub formatted_time: String,
+    pub watch_seconds: u64,
+    pub completed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchChartBucket {
+    pub label: String,
+    pub full_label: String,
+    pub watch_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopChannelStat {
+    pub channel: String,
+    pub watch_seconds: u64,
+    pub video_count: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DashboardStats {
+    pub total_watch_seconds: u64,
+    pub today_watch_seconds: u64,
+    pub week_watch_seconds: u64,
+    pub month_watch_seconds: u64,
+    pub total_videos_completed: u64,
+    pub active_days: u64,
+    pub current_streak_days: u64,
+    pub local_hour: u32,
+    pub chart_buckets: Vec<WatchChartBucket>,
+    pub top_channels: Vec<TopChannelStat>,
+    pub recent_history: Vec<WatchHistoryEntry>,
 }
 
 pub fn channel_avatar_cache_key(channel: &str) -> String {

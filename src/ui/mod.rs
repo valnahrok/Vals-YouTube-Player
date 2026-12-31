@@ -1,3 +1,4 @@
+pub mod dashboard_view;
 pub mod image_cache;
 pub mod modals;
 pub mod player_view;
@@ -8,23 +9,26 @@ pub mod text_input;
 use crate::assets::{APP_ICON_ASSET, icon};
 use crate::i18n::tr;
 use crate::models::{
-    AppLanguage, LibraryData, Playlist, PlaylistDropSide, PlaylistFolder, PlaylistSortMode,
-    PlaylistSource, SavedWindowMode, SavedWindowState, channel_avatar_cache_key,
+    AppLanguage, DashboardStats, LibraryData, Playlist, PlaylistDropSide, PlaylistFolder,
+    PlaylistSortMode, PlaylistSource, SavedWindowMode, SavedWindowState, WatchStatsRange,
+    channel_avatar_cache_key,
 };
 use crate::player_bridge::{EmbeddedPlayer, IpcEventQueue, PlayerIpcEvent};
 use crate::storage::{
-    cached_thumbnail_if_exists, cleanup_stale_webview_dirs, flush_library,
-    prune_orphaned_thumbnails, save_library_async,
+    WatchActivityUpdate, cached_thumbnail_if_exists, cleanup_stale_webview_dirs,
+    clear_watch_history, delete_watch_history_entry, flush_library, load_dashboard_stats,
+    prune_orphaned_thumbnails, record_watch_activity, save_library_async,
 };
 use crate::theme::Theme;
+use crate::ui::dashboard_view::render_dashboard_view;
 use crate::ui::image_cache::LruImageCache;
 use crate::ui::modals::render_modal_overlay;
 use crate::ui::player_view::render_player_view;
 use crate::ui::playlist_view::{render_playlist_detail_view, render_playlists_grid_view};
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::updater::{
-    UpdateReleaseInfo, check_for_update, cleanup_stale_update_dirs, download_and_verify_installer,
-    format_bytes_mb, launch_silent_installer, release_notes_preview,
+    CURRENT_VERSION, UpdateReleaseInfo, check_for_update, cleanup_stale_update_dirs,
+    download_and_verify_installer, format_bytes_mb, launch_silent_installer, release_notes_preview,
 };
 use crate::youtube::{
     ensure_channel_avatar_cached, ensure_thumbnail_cached, ensure_url_image_cached,
@@ -162,6 +166,7 @@ impl StatusToastState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    Dashboard,
     Playlists,
     PlaylistDetail,
     Player,
@@ -237,6 +242,8 @@ pub enum ActiveModal {
         folder_name: String,
         playlist_count: usize,
     },
+    EditUserName,
+    ConfirmClearHistory,
     UpdateNotes,
 }
 
@@ -268,9 +275,14 @@ pub struct AppView {
     pub available_qualities: Vec<String>,
     pub quality_menu_open: bool,
     pub drawer_scroll_handle: UniformListScrollHandle,
+    pub dashboard_scroll_handle: ScrollHandle,
     pub playlists_scroll_handle: ScrollHandle,
     pub sidebar_scroll_handle: ScrollHandle,
     pub detail_scroll_handle: UniformListScrollHandle,
+    pub dashboard_stats: DashboardStats,
+    pub dashboard_range: WatchStatsRange,
+    watch_playing_since: Option<Instant>,
+    watch_accum_secs: f64,
     pub covers_image_cache: Entity<LruImageCache>,
     pub playlist_image_cache: Entity<LruImageCache>,
     scroll_anim_seq: u64,
@@ -306,6 +318,7 @@ pub struct AppView {
     pub stage_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub app_fullscreen_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub detail_root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub dashboard_root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub grid_root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub grid_tooltip_btn_bounds: Option<Bounds<Pixels>>,
     pub playlists_scrollbar_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -390,9 +403,12 @@ impl AppView {
 
         let ipc_queue = IpcEventQueue::new();
 
+        let initial_lang = library.language;
+        let initial_dashboard_stats = load_dashboard_stats(WatchStatsRange::Days7, initial_lang);
+
         let mut app = Self {
             library,
-            screen: Screen::Playlists,
+            screen: Screen::Dashboard,
             focus_handle: cx.focus_handle(),
             selected_playlist_id,
             selected_folder_id: None,
@@ -417,9 +433,14 @@ impl AppView {
             available_qualities: Vec::new(),
             quality_menu_open: false,
             drawer_scroll_handle: UniformListScrollHandle::new(),
+            dashboard_scroll_handle: ScrollHandle::new(),
             playlists_scroll_handle: ScrollHandle::new(),
             sidebar_scroll_handle: ScrollHandle::new(),
             detail_scroll_handle: UniformListScrollHandle::new(),
+            dashboard_stats: initial_dashboard_stats,
+            dashboard_range: WatchStatsRange::Days7,
+            watch_playing_since: None,
+            watch_accum_secs: 0.0,
             covers_image_cache,
             playlist_image_cache,
             scroll_anim_seq: 0,
@@ -453,6 +474,7 @@ impl AppView {
             stage_bounds: Rc::new(Cell::new(None)),
             app_fullscreen_btn_bounds: Rc::new(Cell::new(None)),
             detail_root_bounds: Rc::new(Cell::new(None)),
+            dashboard_root_bounds: Rc::new(Cell::new(None)),
             grid_root_bounds: Rc::new(Cell::new(None)),
             grid_tooltip_btn_bounds: None,
             playlists_scrollbar_bounds: Rc::new(Cell::new(None)),
@@ -529,8 +551,14 @@ impl AppView {
                 let paused = state == "paused";
                 if state == "playing" {
                     self.set_play_pause_morph_target(true);
-                } else if state != "buffering" {
-                    self.set_play_pause_morph_target(false);
+                    if self.watch_playing_since.is_none() {
+                        self.watch_playing_since = Some(Instant::now());
+                    }
+                } else {
+                    self.flush_watch_time(false, false, Some(cx));
+                    if state != "buffering" {
+                        self.set_play_pause_morph_target(false);
+                    }
                 }
                 self.player_state_label = state;
                 if paused {
@@ -581,6 +609,16 @@ impl AppView {
                 self.playback_duration = duration;
                 self.playback_buffered = next_buffered;
                 self.update_current_video_timestamp(current, duration);
+                if self.player_state_label == "playing" {
+                    if let Some(since) = self.watch_playing_since {
+                        self.watch_accum_secs += since.elapsed().as_secs_f64().min(15.0);
+                    }
+                    self.watch_playing_since = Some(Instant::now());
+                    if self.watch_accum_secs >= 10.0 {
+                        self.flush_watch_time(false, false, Some(cx));
+                        self.watch_playing_since = Some(Instant::now());
+                    }
+                }
                 if scrubbed_while_paused {
                     self.schedule_idle_pause_return(cx);
                 }
@@ -739,6 +777,9 @@ impl AppView {
         }
         self.sync_fullscreen_meta();
         self.save_library_silent();
+        if self.screen == Screen::Dashboard {
+            self.refresh_dashboard_stats(cx);
+        }
         cx.notify();
     }
 
@@ -829,6 +870,7 @@ impl AppView {
     }
 
     fn pause_and_hide_webview(&mut self) {
+        self.flush_watch_time(false, true, None);
         self.persist_current_timestamp(true);
         self.app_fullscreen = false;
         self.seek_dragging = false;
@@ -1182,6 +1224,176 @@ impl AppView {
             });
         })
         .detach();
+    }
+
+    pub fn open_dashboard_screen(&mut self, cx: &mut Context<Self>) {
+        let was_detail = self.screen == Screen::PlaylistDetail;
+        self.cancel_idle_pause_return();
+        self.scrollbar_drag = None;
+        self.scrollbar_hovered = None;
+        self.screen = Screen::Dashboard;
+        if was_detail {
+            self.set_back_btn_target(false);
+            self.set_playlist_action_btn_target(false);
+        } else {
+            self.reset_back_btn_hidden();
+            self.reset_playlist_action_btn_hidden();
+        }
+        self.pause_and_hide_webview();
+        self.clear_playlist_image_cache(cx);
+        self.refresh_dashboard_stats(cx);
+        self.prefetch_all_playlist_covers(cx);
+        cx.notify();
+    }
+
+    pub fn refresh_dashboard_stats(&mut self, cx: &mut Context<Self>) {
+        let range = self.dashboard_range;
+        let lang = self.lang();
+        cx.spawn(async move |weak, cx| {
+            let stats = cx
+                .background_executor()
+                .spawn(async move { load_dashboard_stats(range, lang) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.dashboard_range == range {
+                    this.dashboard_stats = stats;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_dashboard_range(&mut self, range: WatchStatsRange, cx: &mut Context<Self>) {
+        if self.dashboard_range == range {
+            return;
+        }
+        self.dashboard_range = range;
+        self.refresh_dashboard_stats(cx);
+        cx.notify();
+    }
+
+    pub fn delete_history_entry(&mut self, entry_id: i64, cx: &mut Context<Self>) {
+        self.dashboard_stats
+            .recent_history
+            .retain(|e| e.id != entry_id);
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .spawn(async move { delete_watch_history_entry(entry_id) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.refresh_dashboard_stats(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn play_from_watch_history(
+        &mut self,
+        playlist_id: Option<&str>,
+        video_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // First look in the recorded playlist, then fall back to any playlist containing this video_id
+        let found = playlist_id
+            .and_then(|pid| {
+                self.library
+                    .playlists
+                    .iter()
+                    .find(|p| p.id == pid)
+                    .and_then(|p| {
+                        p.videos
+                            .iter()
+                            .position(|v| v.video_id == video_id)
+                            .map(|idx| (p.id.clone(), idx))
+                    })
+            })
+            .or_else(|| {
+                self.library.playlists.iter().find_map(|p| {
+                    p.videos
+                        .iter()
+                        .position(|v| v.video_id == video_id)
+                        .map(|idx| (p.id.clone(), idx))
+                })
+            });
+
+        if let Some((pid, idx)) = found {
+            self.start_playback(&pid, idx, window, cx);
+        } else {
+            self.set_status_banner(
+                tr(
+                    self.lang(),
+                    "Dieses Video befindet sich nicht mehr in einer deiner Playlisten.",
+                    "This video is no longer in any of your playlists.",
+                ),
+                true,
+                cx,
+            );
+        }
+    }
+
+    fn current_watch_meta(&self) -> Option<(Option<String>, String, String, String, String)> {
+        let pb = self.playback.as_ref()?;
+        let pl = self
+            .library
+            .playlists
+            .iter()
+            .find(|p| p.id == pb.playlist_id)?;
+        let vid = pl.videos.get(pb.video_index)?;
+        Some((
+            Some(pl.id.clone()),
+            pl.name.clone(),
+            vid.video_id.clone(),
+            vid.title.clone(),
+            vid.channel.clone(),
+        ))
+    }
+
+    fn flush_watch_time(
+        &mut self,
+        completed: bool,
+        sync: bool,
+        cx: Option<&mut Context<Self>>,
+    ) {
+        if let Some(since) = self.watch_playing_since.take() {
+            // Clamp per-session interval safely (12h cap guards against OS sleep/hibernation while preserving long live-stream sessions)
+            self.watch_accum_secs += since.elapsed().as_secs_f64().min(12.0 * 3600.0);
+        }
+        let whole_secs = self.watch_accum_secs.floor().max(0.0) as u64;
+        if whole_secs > 0 {
+            self.watch_accum_secs = (self.watch_accum_secs - whole_secs as f64).max(0.0);
+        }
+        if whole_secs == 0 && !completed {
+            return;
+        }
+        let Some((playlist_id, playlist_name, video_id, title, channel)) =
+            self.current_watch_meta()
+        else {
+            return;
+        };
+        let update = WatchActivityUpdate {
+            playlist_id,
+            playlist_name,
+            video_id,
+            title,
+            channel,
+            delta_seconds: whole_secs,
+            started: false,
+            completed,
+        };
+        if sync {
+            record_watch_activity(&update);
+        } else if let Some(cx) = cx {
+            cx.background_executor()
+                .spawn(async move {
+                    record_watch_activity(&update);
+                })
+                .detach();
+        } else {
+            record_watch_activity(&update);
+        }
     }
 
     pub fn open_playlists_screen(&mut self, cx: &mut Context<Self>) {
@@ -1660,7 +1872,10 @@ impl AppView {
 
     fn step_ui_animations(&mut self, window: &Window) {
         let player_normal = self.screen == Screen::Player && !self.app_fullscreen;
-        let sidebar_visible = matches!(self.screen, Screen::Playlists | Screen::PlaylistDetail);
+        let sidebar_visible = matches!(
+            self.screen,
+            Screen::Dashboard | Screen::Playlists | Screen::PlaylistDetail
+        );
         let sidebar_was_animating = self.sidebar_anim.started.is_some();
         self.play_pause_morph
             .step(window, PLAY_PAUSE_MORPH_MS, true, player_normal);
@@ -1731,10 +1946,12 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Save current video's timestamp before switching to another video
+        // Flush watch time & save current video's timestamp before switching to another video
+        self.flush_watch_time(false, false, Some(cx));
+        self.watch_accum_secs = 0.0;
         self.persist_current_timestamp(false);
 
-        let (video_id, channel_name, start_seconds, saved_duration) = {
+        let (playlist_name, video_id, video_title, channel_name, start_seconds, saved_duration) = {
             let Some(pl) = self
                 .library
                 .playlists
@@ -1747,10 +1964,13 @@ impl AppView {
                 return;
             }
             pl.last_played_index = Some(video_index);
+            let pl_name = pl.name.clone();
             let vid = &pl.videos[video_index];
             let is_live = vid.is_live_stream();
             (
+                pl_name,
                 vid.video_id.clone(),
+                vid.title.clone(),
                 vid.channel.clone(),
                 if is_live {
                     0.0
@@ -1764,6 +1984,23 @@ impl AppView {
                 },
             )
         };
+
+        // Record video start in SQLite watch history asynchronously
+        let start_event = WatchActivityUpdate {
+            playlist_id: Some(playlist_id.to_string()),
+            playlist_name,
+            video_id: video_id.clone(),
+            title: video_title,
+            channel: channel_name.clone(),
+            delta_seconds: 0,
+            started: true,
+            completed: false,
+        };
+        cx.background_executor()
+            .spawn(async move {
+                record_watch_activity(&start_event);
+            })
+            .detach();
 
         if self.selected_playlist_id.as_deref() != Some(playlist_id) {
             self.clear_playlist_image_cache(cx);
@@ -2229,6 +2466,11 @@ impl AppView {
         {
             vid.watched = true;
             self.save_library_silent();
+            let was_playing = self.watch_playing_since.is_some();
+            self.flush_watch_time(true, false, Some(cx));
+            if was_playing {
+                self.watch_playing_since = Some(Instant::now());
+            }
             cx.notify();
         }
     }
@@ -2592,6 +2834,28 @@ impl AppView {
             folder_name,
             playlist_count,
         });
+        cx.notify();
+    }
+
+    pub fn open_edit_user_name_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lang = self.lang();
+        let current = self.library.user_name.clone();
+        self.hide_webview();
+        self.modal_error = None;
+        self.active_modal = Some(ActiveModal::EditUserName);
+        self.modal_input_primary.update(cx, |inp, cx| {
+            inp.use_indigo_accent = true;
+            inp.placeholder = tr(lang, "z. B. Val", "e.g. Val").into();
+            inp.set_value(current, cx);
+            window.focus(&inp.focus_handle, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn open_clear_history_modal(&mut self, cx: &mut Context<Self>) {
+        self.hide_webview();
+        self.modal_error = None;
+        self.active_modal = Some(ActiveModal::ConfirmClearHistory);
         cx.notify();
     }
 
@@ -3062,6 +3326,39 @@ impl AppView {
                 })
                 .detach();
             }
+            ActiveModal::EditUserName => {
+                let cleaned = primary.chars().take(40).collect::<String>();
+                self.library.user_name = cleaned.trim().to_string();
+                self.active_modal = None;
+                self.modal_error = None;
+                self.save_library_silent();
+                self.set_status_banner(
+                    tr(lang, "Name gespeichert.", "Display name saved."),
+                    false,
+                    cx,
+                );
+                cx.notify();
+            }
+            ActiveModal::ConfirmClearHistory => {
+                self.active_modal = None;
+                self.modal_error = None;
+                self.dashboard_stats.recent_history.clear();
+                self.set_status_banner(
+                    tr(lang, "Verlauf geleert.", "Watch history cleared."),
+                    false,
+                    cx,
+                );
+                cx.notify();
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .spawn(async move { clear_watch_history() })
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.refresh_dashboard_stats(cx);
+                    });
+                })
+                .detach();
+            }
             ActiveModal::UpdateNotes => {
                 self.start_update_install(cx);
             }
@@ -3324,6 +3621,7 @@ impl AppView {
 impl Drop for AppView {
     fn drop(&mut self) {
         self.ipc_queue.close();
+        self.flush_watch_time(false, true, None);
         self.persist_current_timestamp(false);
         self.save_library_sync();
     }
@@ -3352,7 +3650,10 @@ impl Render for AppView {
         let toast_overlay = render_toast_overlay(active_toast, self.busy_label.clone(), lang, cx);
         let update_banner = if !self.update_banner_dismissed
             && !self.app_fullscreen
-            && matches!(self.screen, Screen::Playlists | Screen::PlaylistDetail)
+            && matches!(
+                self.screen,
+                Screen::Dashboard | Screen::Playlists | Screen::PlaylistDetail
+            )
         {
             self.update_available
                 .as_ref()
@@ -3366,6 +3667,7 @@ impl Render for AppView {
         let weak_for_drag = cx.weak_entity();
 
         let titlebar_center = match self.screen {
+            Screen::Dashboard => Some(TitlebarCenter::Dashboard),
             Screen::Playlists
                 if !self.library.playlists.is_empty() || !self.library.folders.is_empty() =>
             {
@@ -3375,18 +3677,26 @@ impl Render for AppView {
                     .and_then(|fid| self.library.folders.iter().find(|f| f.id == fid))
                 {
                     let count = self.library.playlist_count_in_folder(&folder.id);
-                    Some((folder.name.clone(), count, true))
+                    Some(TitlebarCenter::Collection {
+                        title: folder.name.clone(),
+                        count,
+                        is_folder: true,
+                    })
                 } else {
-                    Some((
-                        tr(lang, "Alle Playlisten", "All Playlists").to_string(),
-                        self.library.playlists.len(),
-                        false,
-                    ))
+                    Some(TitlebarCenter::Collection {
+                        title: tr(lang, "Alle Playlisten", "All Playlists").to_string(),
+                        count: self.library.playlists.len(),
+                        is_folder: false,
+                    })
                 }
             }
-            Screen::PlaylistDetail => self
-                .selected_playlist()
-                .map(|pl| (pl.name.clone(), pl.total_count(), false)),
+            Screen::PlaylistDetail => self.selected_playlist().map(|pl| {
+                TitlebarCenter::Collection {
+                    title: pl.name.clone(),
+                    count: pl.total_count(),
+                    is_folder: false,
+                }
+            }),
             _ => None,
         };
 
@@ -3514,6 +3824,7 @@ impl Render for AppView {
                     .flex()
                     .overflow_hidden()
                     .child(match self.screen {
+                        Screen::Dashboard => render_dashboard_view(self, cx).into_any_element(),
                         Screen::Playlists => {
                             render_playlists_grid_view(self, window, cx).into_any_element()
                         }
@@ -3536,7 +3847,7 @@ fn render_update_banner(
     lang: AppLanguage,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
-    let preview = release_notes_preview(&info.release_notes);
+    let preview = release_notes_preview(&info.release_notes, lang);
     let size_label = format_bytes_mb(info.installer_size);
     let version_text = match lang {
         AppLanguage::De => format!("Update v{} verfügbar", info.version),
@@ -3727,11 +4038,20 @@ fn render_update_banner(
         )
 }
 
+enum TitlebarCenter {
+    Dashboard,
+    Collection {
+        title: String,
+        count: usize,
+        is_folder: bool,
+    },
+}
+
 fn render_custom_titlebar(
     is_maximized: bool,
     show_reload: bool,
     lang: AppLanguage,
-    titlebar_center: Option<(String, usize, bool)>,
+    titlebar_center: Option<TitlebarCenter>,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     let seamless_sidebar = titlebar_center.is_some();
@@ -3747,10 +4067,81 @@ fn render_custom_titlebar(
         .flex()
         .items_center()
         .justify_between()
-        // Centered Title + Counter Pill inside Custom Titlebar ("Alle Playlisten", Active Folder, or Active Playlist)
+        // Centered Title + optional Counter Pill inside Custom Titlebar (Dashboard, All Playlists, Folder, or Playlist)
         // Symmetrical 200px horizontal inset keeps it dead-center while never overlapping DE/EN + Min/Max/Close controls
         // and without overriding the WindowControlArea::Drag bounds of the flex_1 drag region below.
-        .when_some(titlebar_center, |d, (title, count, is_folder)| {
+        .when_some(titlebar_center, |d, center| {
+            let content = match center {
+                TitlebarCenter::Dashboard => div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(7.0))
+                    .child(icon(
+                        "icons/home.svg",
+                        13.0,
+                        Theme::primary_indigo_hover(),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(gpui::relative(1.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(Theme::text_primary())
+                            .child("Dashboard"),
+                    )
+                    .into_any_element(),
+                TitlebarCenter::Collection {
+                    title,
+                    count,
+                    is_folder,
+                } => div()
+                    .max_w(px(460.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .when(is_folder, |row| {
+                        row.child(icon(
+                            "icons/folder.svg",
+                            13.0,
+                            Theme::primary_indigo_hover(),
+                        ))
+                    })
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(gpui::relative(1.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(Theme::text_primary())
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .min_w(px(22.0))
+                            .h(px(19.0))
+                            .px(px(6.0))
+                            .rounded(px(999.0))
+                            .bg(Theme::primary_indigo_soft())
+                            .border_1()
+                            .border_color(Theme::primary_indigo_border())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .line_height(gpui::relative(1.0))
+                                    .pb(px(1.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Theme::primary_indigo_hover())
+                                    .child(format!("{}", count)),
+                            ),
+                    )
+                    .into_any_element(),
+            };
             d.child(
                 div()
                     .absolute()
@@ -3761,53 +4152,7 @@ fn render_custom_titlebar(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        div()
-                            .max_w(px(460.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(8.0))
-                            .when(is_folder, |row| {
-                                row.child(icon(
-                                    "icons/folder.svg",
-                                    13.0,
-                                    Theme::primary_indigo_hover(),
-                                ))
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(gpui::relative(1.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(Theme::text_primary())
-                                    .truncate()
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .min_w(px(22.0))
-                                    .h(px(19.0))
-                                    .px(px(6.0))
-                                    .rounded(px(999.0))
-                                    .bg(Theme::primary_indigo_soft())
-                                    .border_1()
-                                    .border_color(Theme::primary_indigo_border())
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .line_height(gpui::relative(1.0))
-                                            .pb(px(1.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(Theme::primary_indigo_hover())
-                                            .child(format!("{}", count)),
-                                    ),
-                            ),
-                    ),
+                    .child(content),
             )
         })
         // Draggable title region (native Windows drag, double-click maximize, Aero Snap)
@@ -3819,7 +4164,7 @@ fn render_custom_titlebar(
                 .window_control_area(WindowControlArea::Drag)
                 .flex()
                 .items_center()
-                .gap(px(9.0))
+                .gap(px(8.0))
                 .child(
                     img(APP_ICON_ASSET)
                         .size(px(18.0))
@@ -3832,6 +4177,20 @@ fn render_custom_titlebar(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Theme::text_secondary())
                         .child("Val's YouTube Player"),
+                )
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.5))
+                        .rounded(px(999.0))
+                        .bg(Theme::bg_surface_elevated())
+                        .border_1()
+                        .border_color(Theme::border_subtle())
+                        .text_size(px(9.5))
+                        .line_height(gpui::relative(1.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Theme::text_muted())
+                        .child(format!("v{}", CURRENT_VERSION)),
                 ),
         )
         // Right Titlebar Actions: Optional Video Reload + DE/EN Language Toggle + vertical divider spacer (left of Minimize)

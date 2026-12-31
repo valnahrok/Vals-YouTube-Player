@@ -21,6 +21,70 @@ pub fn animated_sidebar_width(app: &AppView) -> f32 {
     SIDEBAR_COLLAPSED_W + (SIDEBAR_EXPANDED_W - SIDEBAR_COLLAPSED_W) * t
 }
 
+/// Computes the anchored position for Sidebar Rail / Header hover tooltips relative to a view root.
+pub fn resolve_sidebar_rail_tooltip(
+    app: &AppView,
+    root_bounds: Option<Bounds<Pixels>>,
+) -> Option<(f32, f32, String, String)> {
+    if app.active_tooltip != Some(AppTooltipTarget::SidebarRail) {
+        return None;
+    }
+    let root_b = root_bounds?;
+    let (btn, (title, sub)) = app
+        .grid_tooltip_btn_bounds
+        .zip(app.active_tooltip_custom.clone())?;
+    let root_x = f32::from(root_b.origin.x);
+    let root_y = f32::from(root_b.origin.y);
+    let root_w = f32::from(root_b.size.width);
+    let root_h = f32::from(root_b.size.height);
+    let btn_right = (f32::from(btn.origin.x) - root_x) + f32::from(btn.size.width);
+    let btn_center_y = (f32::from(btn.origin.y) - root_y) + f32::from(btn.size.height) * 0.5;
+    let est_h = if sub.is_empty() { 32.0_f32 } else { 50.0_f32 };
+    let left = (btn_right + 10.0).min((root_w - 220.0).max(12.0));
+    let top = (btn_center_y - est_h * 0.5).clamp(10.0, (root_h - est_h - 10.0).max(10.0));
+    Some((left, top, title, sub))
+}
+
+/// Renders the shared floating anchored tooltip pill used across Dashboard, Overview, and Detail views.
+pub fn render_anchored_tooltip(
+    left: f32,
+    top: f32,
+    title: String,
+    sub: String,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .px(px(11.0))
+        .py(px(7.0))
+        .rounded(px(9.0))
+        .bg(Theme::bg_surface_elevated())
+        .border_1()
+        .border_color(Theme::border_strong())
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Theme::text_primary())
+                .whitespace_nowrap()
+                .child(title),
+        )
+        .when(!sub.is_empty(), |box_el| {
+            box_el.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(Theme::text_secondary())
+                    .whitespace_nowrap()
+                    .child(sub),
+            )
+        })
+}
+
 #[derive(Clone)]
 struct DraggedFolder {
     id: String,
@@ -79,6 +143,7 @@ fn folder_monogram(name: &str) -> String {
 }
 
 struct SidebarRenderData<'a> {
+    is_dashboard: bool,
     folders: &'a [(String, String, usize)],
     total_playlists: usize,
     selected_folder_id: Option<&'a str>,
@@ -146,6 +211,7 @@ pub fn render_folders_sidebar(
         .collect();
 
     let make_data = |attach_scroll: bool| SidebarRenderData {
+        is_dashboard: app.screen == Screen::Dashboard,
         folders: &folders,
         total_playlists,
         selected_folder_id: selected_folder_id.as_deref(),
@@ -234,7 +300,8 @@ fn render_collapsed_sidebar_rail(
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
     let lang = app.lang();
-    let all_active = data.selected_folder_id.is_none();
+    let dashboard_active = data.is_dashboard;
+    let all_active = !data.is_dashboard && data.selected_folder_id.is_none();
     let all_drop_hover = *data.drag_folder_target == Some(None);
     let show_back_btn = data.back_btn_t > 0.005;
     let back_btn_t = data.back_btn_t;
@@ -389,6 +456,94 @@ fn render_collapsed_sidebar_rail(
                 .flex_col()
                 .items_center()
                 .gap(px(8.0))
+                // Top Tile: Dashboard / Home
+                .child({
+                    let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+                    let btn_bounds_hover = btn_bounds.clone();
+                    let dash_label = tr(lang, "Dashboard", "Dashboard");
+                    let dash_sub = tr(lang, "Verlauf & Statistiken", "History & Statistics");
+                    div()
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(dashboard_active, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .w(px(3.5))
+                                    .h(px(22.0))
+                                    .rounded_r(px(999.0))
+                                    .bg(Theme::primary_indigo_hover()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("rail-dashboard")
+                                .relative()
+                                .size(px(42.0))
+                                .rounded(px(13.0))
+                                .bg(if dashboard_active {
+                                    Theme::primary_indigo()
+                                } else {
+                                    Theme::bg_surface_elevated()
+                                })
+                                .border_1()
+                                .border_color(if dashboard_active {
+                                    Theme::primary_indigo_hover()
+                                } else {
+                                    Theme::border_subtle()
+                                })
+                                .hover(move |s| {
+                                    if dashboard_active {
+                                        s
+                                    } else {
+                                        s.bg(Theme::primary_indigo_soft())
+                                            .border_color(Theme::primary_indigo_border())
+                                    }
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_hover(cx.listener(move |this, hovered, _, cx| {
+                                    this.set_custom_tooltip_hover(
+                                        AppTooltipTarget::SidebarRail,
+                                        btn_bounds_hover.get(),
+                                        dash_label.to_string(),
+                                        dash_sub.to_string(),
+                                        140,
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clear_tooltip(cx);
+                                    this.open_dashboard_screen(cx);
+                                }))
+                                .child(
+                                    canvas(
+                                        move |bounds, _window, _cx| {
+                                            btn_bounds.set(Some(bounds));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(icon(
+                                    "icons/home.svg",
+                                    18.0,
+                                    if dashboard_active {
+                                        gpui::white().into()
+                                    } else {
+                                        Theme::text_secondary()
+                                    },
+                                )),
+                        )
+                })
                 // Root Tile: "Alle Playlisten" + smoothly animated Back Button underneath
                 .child({
                     let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
@@ -423,11 +578,7 @@ fn render_collapsed_sidebar_rail(
                                         .id("rail-folder-all")
                                         .relative()
                                         .size(px(42.0))
-                                        .rounded(if all_active || all_drop_hover {
-                                            px(13.0)
-                                        } else {
-                                            px(21.0)
-                                        })
+                                        .rounded(px(13.0))
                                         .bg(if all_active || all_drop_hover {
                                             Theme::primary_indigo()
                                         } else {
@@ -443,8 +594,7 @@ fn render_collapsed_sidebar_rail(
                                             if all_active {
                                                 s
                                             } else {
-                                                s.rounded(px(13.0))
-                                                    .bg(Theme::primary_indigo_soft())
+                                                s.bg(Theme::primary_indigo_soft())
                                                     .border_color(Theme::primary_indigo_border())
                                             }
                                         })
@@ -526,7 +676,8 @@ fn render_collapsed_sidebar_rail(
                 )
                 // Custom Folder Tiles (draggable to reorder + drop target for playlists)
                 .children(data.folders.iter().map(|(fid, fname, fcount)| {
-                    let is_active = data.selected_folder_id == Some(fid.as_str());
+                    let is_active =
+                        !data.is_dashboard && data.selected_folder_id == Some(fid.as_str());
                     let is_back_host =
                         show_back_btn && data.back_btn_origin_id == Some(fid.as_str());
                     let is_pl_drop = data.drag_folder_target.as_ref() == Some(&Some(fid.clone()));
@@ -651,11 +802,7 @@ fn render_collapsed_sidebar_rail(
                                         .id(SharedString::from(format!("rail-folder-{}", fid)))
                                         .relative()
                                         .size(px(42.0))
-                                        .rounded(if is_active || is_pl_drop {
-                                            px(13.0)
-                                        } else {
-                                            px(21.0)
-                                        })
+                                        .rounded(px(13.0))
                                         .bg(if is_active {
                                             Theme::primary_indigo()
                                         } else if is_pl_drop {
@@ -673,8 +820,7 @@ fn render_collapsed_sidebar_rail(
                                             if is_active {
                                                 s
                                             } else {
-                                                s.rounded(px(13.0))
-                                                    .bg(Theme::primary_indigo_soft())
+                                                s.bg(Theme::primary_indigo_soft())
                                                     .border_color(Theme::primary_indigo_border())
                                             }
                                         })
@@ -772,13 +918,12 @@ fn render_collapsed_sidebar_rail(
                         .group(grp.clone())
                         .relative()
                         .size(px(40.0))
-                        .rounded(px(20.0))
+                        .rounded(px(13.0))
                         .bg(Theme::bg_surface())
                         .border_1()
                         .border_color(Theme::border_subtle())
                         .hover(|s| {
-                            s.rounded(px(13.0))
-                                .bg(Theme::primary_indigo_soft())
+                            s.bg(Theme::primary_indigo_soft())
                                 .border_color(Theme::primary_indigo_border())
                         })
                         .cursor_pointer()
@@ -1075,7 +1220,8 @@ fn render_expanded_sidebar_panel(
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
     let lang = app.lang();
-    let all_active = data.selected_folder_id.is_none();
+    let dashboard_active = data.is_dashboard;
+    let all_active = !data.is_dashboard && data.selected_folder_id.is_none();
     let all_drop_hover = *data.drag_folder_target == Some(None);
     let show_back_btn = data.back_btn_t > 0.005;
     let back_btn_t = data.back_btn_t;
@@ -1286,6 +1432,66 @@ fn render_expanded_sidebar_panel(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
+                // Top Item: Dashboard / Home
+                .child(
+                    div()
+                        .id("sidebar-dashboard")
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(10.0))
+                        .cursor_pointer()
+                        .bg(if dashboard_active {
+                            Theme::primary_indigo_soft()
+                        } else {
+                            gpui::transparent_black().into()
+                        })
+                        .border_1()
+                        .border_color(if dashboard_active {
+                            Theme::primary_indigo_border()
+                        } else {
+                            gpui::transparent_black().into()
+                        })
+                        .hover(move |s| {
+                            if dashboard_active {
+                                s
+                            } else {
+                                s.bg(Theme::bg_surface_hover())
+                            }
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(px(9.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.clear_tooltip(cx);
+                            this.open_dashboard_screen(cx);
+                        }))
+                        .child(icon(
+                            "icons/home.svg",
+                            15.0,
+                            if dashboard_active {
+                                Theme::primary_indigo_hover()
+                            } else {
+                                Theme::text_secondary()
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if dashboard_active {
+                                    FontWeight::BOLD
+                                } else {
+                                    FontWeight::SEMIBOLD
+                                })
+                                .text_color(if dashboard_active {
+                                    Theme::text_primary()
+                                } else {
+                                    Theme::text_secondary()
+                                })
+                                .truncate()
+                                .child("Dashboard"),
+                        ),
+                )
                 // Root Item: "Alle Playlisten" + smoothly animated Back Button underneath
                 .child(
                     div()
@@ -1419,7 +1625,8 @@ fn render_expanded_sidebar_panel(
                 })
                 // Custom User Folders (freely reorderable via Drag & Drop + drop target for playlists)
                 .children(data.folders.iter().map(|(fid, fname, fcount)| {
-                    let is_active = data.selected_folder_id == Some(fid.as_str());
+                    let is_active =
+                        !data.is_dashboard && data.selected_folder_id == Some(fid.as_str());
                     let is_back_host =
                         show_back_btn && data.back_btn_origin_id == Some(fid.as_str());
                     let is_drop_hover =

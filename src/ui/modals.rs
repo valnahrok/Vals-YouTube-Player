@@ -3,7 +3,7 @@ use crate::i18n::{tr, video_count_label};
 use crate::models::AppLanguage;
 use crate::theme::Theme;
 use crate::ui::{ActiveModal, AppView};
-use crate::updater::{CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb};
+use crate::updater::{CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb, localized_release_notes};
 use gpui::{
     Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, deferred, div, prelude::*, px,
@@ -478,6 +478,30 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
         return Some(render_update_notes_modal(app, info, lang, cx));
     }
 
+    if matches!(modal, ActiveModal::ConfirmClearHistory) {
+        return Some(render_confirm_delete_modal(
+            ConfirmDeleteModalArgs {
+                title: tr(lang, "Verlauf wirklich leeren?", "Clear watch history?"),
+                subtitle: tr(
+                    lang,
+                    "Alle Einträge im Verlauf werden entfernt.",
+                    "All watch history entries will be removed.",
+                ),
+                item_name: tr(lang, "Wiedergabeverlauf", "Watch History").to_string(),
+                detail_text: tr(
+                    lang,
+                    "Deine Playlisten, der Geschaut-Status und deine gesamte Wiedergabezeit-Statistik bleiben dabei erhalten.",
+                    "Your playlists, watched status, and lifetime watch-time statistics will remain intact.",
+                )
+                .to_string(),
+                confirm_id: "modal-confirm-clear-history",
+                confirm_label: tr(lang, "Verlauf leeren", "Clear history"),
+                cancel_label: tr(lang, "Abbrechen", "Cancel"),
+            },
+            cx,
+        ));
+    }
+
     if let ActiveModal::ConfirmDeletePlaylist {
         playlist_name,
         video_count,
@@ -633,8 +657,21 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
                 false,
                 None,
             ),
+            ActiveModal::EditUserName => (
+                tr(lang, "Dein Anzeigename", "Your Display Name"),
+                tr(
+                    lang,
+                    "Dieser Name wird zur persönlichen Begrüßung auf deinem Dashboard angezeigt. Leer lassen zum Entfernen.",
+                    "This name is shown in your personal Dashboard greeting. Leave empty to clear.",
+                ),
+                tr(lang, "Speichern", "Save"),
+                false,
+                false,
+                None,
+            ),
             ActiveModal::ConfirmDeletePlaylist { .. }
             | ActiveModal::ConfirmDeleteFolder { .. }
+            | ActiveModal::ConfirmClearHistory
             | ActiveModal::UpdateNotes => unreachable!(),
         };
 
@@ -644,6 +681,7 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
             | ActiveModal::EditPlaylist { .. }
             | ActiveModal::CreateFolder
             | ActiveModal::RenameFolder { .. }
+            | ActiveModal::EditUserName
     );
     let primary_label_owned = primary_label.to_string();
 
@@ -724,7 +762,8 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
                                             .text_color(Theme::text_secondary())
                                             .child(match modal {
                                                 ActiveModal::CreatePlaylist
-                                                | ActiveModal::EditPlaylist { .. } => "Name",
+                                                | ActiveModal::EditPlaylist { .. }
+                                                | ActiveModal::EditUserName => "Name",
                                                 ActiveModal::CreateFolder
                                                 | ActiveModal::RenameFolder { .. } => {
                                                     tr(lang, "Ordnername", "Folder name")
@@ -741,6 +780,7 @@ pub fn render_modal_overlay(app: &AppView, cx: &mut Context<AppView>) -> Option<
                                                 ),
                                                 ActiveModal::ConfirmDeletePlaylist { .. }
                                                 | ActiveModal::ConfirmDeleteFolder { .. }
+                                                | ActiveModal::ConfirmClearHistory
                                                 | ActiveModal::UpdateNotes => "",
                                             }),
                                     )
@@ -905,8 +945,8 @@ fn render_update_notes_modal(
         AppLanguage::En => format!("Update v{} available", info.version),
     };
     let version_transition = format!("v{}  →  v{}", CURRENT_VERSION, info.version);
-    let notes_lines: Vec<String> = info
-        .release_notes
+    let localized_notes = localized_release_notes(&info.release_notes, lang);
+    let notes_lines: Vec<String> = localized_notes
         .lines()
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
