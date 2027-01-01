@@ -29,6 +29,7 @@ impl AssetSource for AppAssets {
             "icons/chevron-left.svg" => Some(ICON_CHEVRON_LEFT.as_bytes()),
             "icons/chevron-right.svg" => Some(ICON_CHEVRON_RIGHT.as_bytes()),
             "icons/chevron-down.svg" => Some(ICON_CHEVRON_DOWN.as_bytes()),
+            "icons/chevron-up.svg" => Some(ICON_CHEVRON_UP.as_bytes()),
             "icons/sparkles.svg" => Some(ICON_SPARKLES.as_bytes()),
             "icons/volume-2.svg" => Some(ICON_VOLUME_2.as_bytes()),
             "icons/volume-1.svg" => Some(ICON_VOLUME_1.as_bytes()),
@@ -95,6 +96,8 @@ const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewB
 const ICON_CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>"#;
 
 const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>"#;
+
+const ICON_CHEVRON_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>"#;
 
 const ICON_SPARKLES: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2z"/></svg>"#;
 

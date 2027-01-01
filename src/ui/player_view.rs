@@ -1,5 +1,5 @@
 use crate::assets::icon;
-use crate::i18n::tr;
+use crate::i18n::t;
 use crate::models::{AppLanguage, Playlist, channel_avatar_cache_key, format_duration};
 use crate::storage::cached_thumbnail_if_exists;
 use crate::theme::Theme;
@@ -489,7 +489,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                 .child(format!(
                                     "• {} {}",
                                     watched_count,
-                                    tr(lang, "geschaut", "watched")
+                                    t(lang).common_watched
                                 ))
                                 .into_any_element()
                         })
@@ -553,11 +553,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                             .text_base()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(Theme::danger())
-                                            .child(tr(
-                                                lang,
-                                                "WebView2 konnte nicht gestartet werden",
-                                                "Failed to start WebView2",
-                                            )),
+                                            .child(t(lang).player_webview_error),
                                     )
                                     .child(
                                         div()
@@ -570,7 +566,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                 )
                 // Ausklappbares Playlist-Menü (Collapsible Side Drawer)
                 .when(drawer_open && !app_fullscreen, |d| {
-                    d.child(render_playlist_drawer(app, &playlist, cx))
+                    d.child(render_playlist_drawer(app, playlist, cx))
                 }),
         )
         // Interactive GPUI Seekbar Row (or clean LIVE status rail for Live Streams) right above the 65px Footer
@@ -701,7 +697,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                             .left_0()
                                             .w(gpui::relative(buffered_ratio))
                                             .rounded(px(999.0))
-                                            .bg(gpui::rgba(0xffffff28)),
+                                            .bg(Theme::track_buffered()),
                                     )
                                     .child(
                                         div()
@@ -950,7 +946,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                                 bounds,
                                                 window,
                                                 play_pause_morph_t,
-                                                gpui::white().into(),
+                                                gpui::white(),
                                             );
                                         },
                                     )
@@ -1107,7 +1103,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                     .px(px(9.0))
                     .py(px(4.0))
                     .rounded(px(999.0))
-                    .bg(gpui::rgba(0x161824f5))
+                    .bg(Theme::bg_floating())
                     .border_1()
                     .border_color(Theme::primary_indigo_border())
                     .shadow_lg()
@@ -1123,18 +1119,15 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
         .when(
             !app_fullscreen && active_tooltip == Some(AppTooltipTarget::Reload),
             |d| {
+                let s = t(lang);
                 d.child(
                     div()
                         .absolute()
                         .top(px(6.0))
-                        .right(px(182.0))
+                        .right(px(148.0))
                         .child(render_anchored_tooltip_box(
-                            tr(lang, "Player neu laden", "Reload player"),
-                            tr(
-                                lang,
-                                "Lädt das aktuelle Video im Player erneut",
-                                "Reloads the current video in the player",
-                            ),
+                            s.titlebar_reload_tooltip_title,
+                            s.titlebar_reload_tooltip_sub,
                         )),
                 )
             },
@@ -1146,18 +1139,15 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                 && !quality_menu_open
                 && active_tooltip == Some(AppTooltipTarget::AppFullscreen),
             |d| {
+                let s = t(lang);
                 d.child(
                     div()
                         .absolute()
                         .right(px(20.0))
                         .bottom(px(95.0))
                         .child(render_anchored_tooltip_box(
-                            tr(lang, "App-Vollbild", "App Fullscreen"),
-                            tr(
-                                lang,
-                                "Video im gesamten App-Fenster öffnen (F)",
-                                "Expand video to fill the app window (F)",
-                            ),
+                            s.player_fullscreen_title,
+                            s.player_fullscreen_sub,
                         )),
                 )
             },
@@ -1171,47 +1161,20 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                     Some(AppTooltipTarget::Autoplay | AppTooltipTarget::Loop)
                 ),
             |d| {
+                let s = t(lang);
                 let (title, sub) = match active_tooltip {
                     Some(AppTooltipTarget::Autoplay) => {
                         if app.library.autoplay_next {
-                            (
-                                tr(lang, "Autoplay: Ein", "Autoplay: On"),
-                                tr(
-                                    lang,
-                                    "Startet nach dem Video automatisch das nächste",
-                                    "Automatically starts the next video when finished",
-                                ),
-                            )
+                            (s.player_autoplay_on_title, s.player_autoplay_on_sub)
                         } else {
-                            (
-                                tr(lang, "Autoplay: Aus", "Autoplay: Off"),
-                                tr(
-                                    lang,
-                                    "Stoppt die Wiedergabe am Ende des Videos",
-                                    "Stops playback at the end of the video",
-                                ),
-                            )
+                            (s.player_autoplay_off_title, s.player_autoplay_off_sub)
                         }
                     }
                     _ => {
                         if app.library.loop_playlist {
-                            (
-                                tr(lang, "Playlist-Loop: Ein", "Playlist Loop: On"),
-                                tr(
-                                    lang,
-                                    "Wiederholt die Playlist nach dem letzten Video",
-                                    "Repeats the playlist after the last video",
-                                ),
-                            )
+                            (s.player_loop_on_title, s.player_loop_on_sub)
                         } else {
-                            (
-                                tr(lang, "Playlist-Loop: Aus", "Playlist Loop: Off"),
-                                tr(
-                                    lang,
-                                    "Endet nach dem letzten Video der Playlist",
-                                    "Stops after the last video in the playlist",
-                                ),
-                            )
+                            (s.player_loop_off_title, s.player_loop_off_sub)
                         }
                     }
                 };
@@ -1261,7 +1224,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                     .text_size(px(10.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(Theme::text_muted())
-                                    .child(tr(lang, "QUALITÄT", "QUALITY")),
+                                    .child(t(lang).player_quality_heading),
                             )
                             .children(quality_options.into_iter().map(|q| {
                                 let is_selected = q == current_quality
@@ -1298,7 +1261,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if is_selected {
-                                                gpui::white().into()
+                                                gpui::white()
                                             } else {
                                                 Theme::text_primary()
                                             })
@@ -1318,7 +1281,7 @@ pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl Into
                                                 .text_size(px(9.0))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(if is_selected {
-                                                    gpui::white().into()
+                                                    gpui::white()
                                                 } else {
                                                     Theme::primary_indigo_hover()
                                                 })
@@ -1808,17 +1771,13 @@ fn render_no_video_selected(lang: AppLanguage, cx: &mut Context<AppView>) -> imp
                 .text_lg()
                 .font_weight(FontWeight::BOLD)
                 .text_color(Theme::text_primary())
-                .child(tr(lang, "Kein Video aktiv", "No active video")),
+                .child(t(lang).player_no_video_title),
         )
         .child(
             div()
                 .text_sm()
                 .text_color(Theme::text_secondary())
-                .child(tr(
-                    lang,
-                    "Wähle zuerst ein Video aus einer deiner Playlisten in der Bibliothek aus.",
-                    "Select a video from one of your playlists in the library first.",
-                )),
+                .child(t(lang).player_no_video_desc),
         )
         .child(
             div()
@@ -1836,6 +1795,6 @@ fn render_no_video_selected(lang: AppLanguage, cx: &mut Context<AppView>) -> imp
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_playlists_screen(cx);
                 }))
-                .child(tr(lang, "Zu den Playlisten", "Go to Playlists")),
+                .child(t(lang).player_go_to_playlists),
         )
 }

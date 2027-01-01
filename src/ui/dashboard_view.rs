@@ -1,5 +1,5 @@
 use crate::assets::icon;
-use crate::i18n::{tr, video_count_label};
+use crate::i18n::{days_label, fmt1, fmt2, fmt3, t, video_count_label};
 use crate::models::{
     AppLanguage, WatchChartBucket, WatchHistoryEntry, WatchStatsRange,
     format_duration_hours_minutes_in,
@@ -16,17 +16,12 @@ use gpui::{
 };
 
 fn format_watch_duration(secs: u64, lang: AppLanguage) -> String {
+    let s = t(lang);
     if secs == 0 {
-        return match lang {
-            AppLanguage::De => "0 Min.".to_string(),
-            AppLanguage::En => "0 min".to_string(),
-        };
+        return s.common_zero_min.to_string();
     }
     if secs < 60 {
-        return match lang {
-            AppLanguage::De => format!("{} Sek.", secs),
-            AppLanguage::En => format!("{} sec", secs),
-        };
+        return format!("{} {}", secs, s.common_unit_sec_short);
     }
     format_duration_hours_minutes_in(secs, lang)
 }
@@ -54,15 +49,11 @@ fn format_short_duration(secs: u64) -> String {
 
 fn greeting_text(hour: u32, user_name: &str, lang: AppLanguage) -> String {
     let trimmed = user_name.trim();
-    let base = match (lang, hour) {
-        (AppLanguage::De, 5..=10) => "Guten Morgen",
-        (AppLanguage::De, 11..=17) => "Willkommen zurück",
-        (AppLanguage::De, 18..=22) => "Guten Abend",
-        (AppLanguage::De, _) => "Schöne Nacht",
-        (AppLanguage::En, 5..=11) => "Good morning",
-        (AppLanguage::En, 12..=17) => "Good afternoon",
-        (AppLanguage::En, 18..=22) => "Good evening",
-        (AppLanguage::En, _) => "Late night session",
+    let s = t(lang);
+    let base = match hour {
+        4..=10 => s.dashboard_greeting_morning,
+        11..=17 => s.dashboard_greeting_afternoon,
+        _ => s.dashboard_greeting_evening,
     };
     if trimmed.is_empty() {
         format!("{}!", base)
@@ -73,6 +64,7 @@ fn greeting_text(hour: u32, user_name: &str, lang: AppLanguage) -> String {
 
 pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl IntoElement {
     let lang = app.lang();
+    let s = t(lang);
     let stats = &app.dashboard_stats;
     let range = app.dashboard_range;
     let user_name = app.library.user_name.trim().to_string();
@@ -104,34 +96,21 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
 
     let today_label = format_watch_duration(stats.today_watch_seconds, lang);
     let hero_subtitle = if stats.today_watch_seconds > 0 {
-        match lang {
-            AppLanguage::De => format!(
-                "Heute bereits {} geschaut • {} aktive Tage gesamt",
-                today_label, stats.active_days
-            ),
-            AppLanguage::En => format!(
-                "{} watched today • {} total active days",
-                today_label, stats.active_days
-            ),
-        }
-    } else if total_playlists > 0 {
-        match lang {
-            AppLanguage::De => format!(
-                "Deine Bibliothek enthält {} Playlisten – wähle direkt ein Video aus dem Verlauf oder starte eine Playlist.",
-                total_playlists
-            ),
-            AppLanguage::En => format!(
-                "Your library has {} playlists – jump right back into your history or start a playlist.",
-                total_playlists
-            ),
-        }
-    } else {
-        tr(
-            lang,
-            "Importiere deine erste YouTube-Playlist oder erstelle eine eigene Sammlung in der Seitenleiste.",
-            "Import your first YouTube playlist or create a custom collection from the sidebar.",
+        fmt2(
+            s.dashboard_hero_today_tpl,
+            "{today}",
+            &today_label,
+            "{days}",
+            &stats.active_days.to_string(),
         )
-        .to_string()
+    } else if total_playlists > 0 {
+        fmt1(
+            s.dashboard_hero_library_tpl,
+            "{count}",
+            &total_playlists.to_string(),
+        )
+    } else {
+        s.dashboard_hero_empty.to_string()
     };
 
     let root_bounds_cell = app.dashboard_root_bounds.clone();
@@ -221,8 +200,8 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                         .rounded(px(18.0))
                                         .bg(gpui::linear_gradient(
                                             135.0,
-                                            gpui::linear_color_stop(gpui::rgba(0x1a1b2eff), 0.0),
-                                            gpui::linear_color_stop(gpui::rgba(0x14151eff), 1.0),
+                                            gpui::linear_color_stop(Theme::hero_gradient_start(), 0.0),
+                                            gpui::linear_color_stop(Theme::hero_gradient_end(), 1.0),
                                         ))
                                         .border_1()
                                         .border_color(Theme::primary_indigo_border())
@@ -333,17 +312,9 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                                     },
                                                                                 )
                                                                                 .child(if has_name {
-                                                                                    tr(
-                                                                                        lang,
-                                                                                        "Namen ändern",
-                                                                                        "Edit name",
-                                                                                    )
+                                                                                    s.dashboard_edit_name
                                                                                 } else {
-                                                                                    tr(
-                                                                                        lang,
-                                                                                        "Namen festlegen",
-                                                                                        "Set your name",
-                                                                                    )
+                                                                                    s.dashboard_set_name
                                                                                 }),
                                                                         )
                                                                 }),
@@ -381,7 +352,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                 .child(icon(
                                                     "icons/play.svg",
                                                     13.0,
-                                                    gpui::white().into(),
+                                                    gpui::white(),
                                                 ))
                                                 .child(
                                                     div()
@@ -394,17 +365,9 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(gpui::rgba(0xffffffcc))
                                                                 .child(if has_res {
-                                                                    tr(
-                                                                        lang,
-                                                                        "Weiter schauen",
-                                                                        "Continue watching",
-                                                                    )
+                                                                    s.dashboard_continue_watching
                                                                 } else {
-                                                                    tr(
-                                                                        lang,
-                                                                        "Direkt starten",
-                                                                        "Quick play",
-                                                                    )
+                                                                    s.dashboard_quick_play
                                                                 }),
                                                         )
                                                         .child(
@@ -438,13 +401,9 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                 .child(icon(
                                                     "icons/layers.svg",
                                                     14.0,
-                                                    gpui::white().into(),
+                                                    gpui::white(),
                                                 ))
-                                                .child(tr(
-                                                    lang,
-                                                    "Alle Playlisten",
-                                                    "All Playlists",
-                                                ))
+                                                .child(s.sidebar_all_playlists)
                                                 .into_any_element()
                                         }),
                                 )
@@ -460,70 +419,48 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                             "icons/bar-chart.svg",
                                             Theme::info(),
                                             Theme::info_soft(),
-                                            tr(lang, "Letzte 7 Tage", "Last 7 Days"),
+                                            s.dashboard_kpi_last_7_days,
                                             format_watch_duration(stats.week_watch_seconds, lang),
-                                            match lang {
-                                                AppLanguage::De => format!("Heute: {}", today_label),
-                                                AppLanguage::En => format!("Today: {}", today_label),
-                                            },
+                                            fmt1(s.dashboard_kpi_today_tpl, "{duration}", &today_label),
                                         ))
                                         .child(render_kpi_card(
                                             "icons/clock.svg",
                                             Theme::primary_indigo_hover(),
                                             Theme::primary_indigo_soft(),
-                                            tr(lang, "Gesamte Wiedergabezeit", "Total Watch Time"),
+                                            s.dashboard_kpi_total_watch_time,
                                             format_watch_duration(stats.total_watch_seconds, lang),
-                                            match lang {
-                                                AppLanguage::De => format!(
-                                                    "30 Tage: {}",
-                                                    format_watch_duration(
-                                                        stats.month_watch_seconds,
-                                                        lang
-                                                    )
+                                            fmt1(
+                                                s.dashboard_kpi_30_days_tpl,
+                                                "{duration}",
+                                                &format_watch_duration(
+                                                    stats.month_watch_seconds,
+                                                    lang
                                                 ),
-                                                AppLanguage::En => format!(
-                                                    "30 days: {}",
-                                                    format_watch_duration(
-                                                        stats.month_watch_seconds,
-                                                        lang
-                                                    )
-                                                ),
-                                            },
+                                            ),
                                         ))
                                         .child(render_kpi_card(
                                             "icons/check.svg",
                                             Theme::watched(),
                                             Theme::watched_soft(),
-                                            tr(lang, "Geschaute Videos", "Videos Watched"),
+                                            s.dashboard_kpi_videos_watched,
                                             format!("{}", displayed_watched),
-                                            match lang {
-                                                AppLanguage::De => {
-                                                    format!("in {} Playlisten", total_playlists)
-                                                }
-                                                AppLanguage::En => {
-                                                    format!("across {} playlists", total_playlists)
-                                                }
-                                            },
+                                            fmt1(
+                                                s.dashboard_kpi_across_playlists_tpl,
+                                                "{count}",
+                                                &total_playlists.to_string(),
+                                            ),
                                         ))
                                         .child(render_kpi_card(
                                             "icons/flame.svg",
                                             Theme::accent(),
                                             Theme::danger_soft(),
-                                            tr(lang, "Aktuelle Serie", "Current Streak"),
-                                            match (lang, stats.current_streak_days) {
-                                                (AppLanguage::De, 1) => "1 Tag".to_string(),
-                                                (AppLanguage::De, n) => format!("{} Tage", n),
-                                                (AppLanguage::En, 1) => "1 Day".to_string(),
-                                                (AppLanguage::En, n) => format!("{} Days", n),
-                                            },
-                                            match lang {
-                                                AppLanguage::De => {
-                                                    format!("{} aktive Tage gesamt", stats.active_days)
-                                                }
-                                                AppLanguage::En => {
-                                                    format!("{} total active days", stats.active_days)
-                                                }
-                                            },
+                                            s.dashboard_kpi_current_streak,
+                                            days_label(lang, stats.current_streak_days),
+                                            fmt1(
+                                                s.dashboard_kpi_active_days_tpl,
+                                                "{count}",
+                                                &stats.active_days.to_string(),
+                                            ),
                                         )),
                                 )
                                 // 3. Analytics Row: Watch Activity Chart (left) + Top Channels (right)
@@ -569,11 +506,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                         .text_color(
                                                                             Theme::text_primary(),
                                                                         )
-                                                                        .child(tr(
-                                                                            lang,
-                                                                            "Wiedergabe-Aktivität",
-                                                                            "Watch Activity",
-                                                                        )),
+                                                                        .child(s.dashboard_chart_title),
                                                                 )
                                                                 .child(
                                                                     div()
@@ -585,27 +518,17 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                             if let Some(peak) =
                                                                                 peak_bucket
                                                                             {
-                                                                                match lang {
-                                                                                    AppLanguage::De => format!(
-                                                                                        "Zeitraum: {} • Spitze: {} ({})",
-                                                                                        format_watch_duration(range_total_secs, lang),
-                                                                                        format_watch_duration(peak.watch_seconds, lang),
-                                                                                        peak.full_label
-                                                                                    ),
-                                                                                    AppLanguage::En => format!(
-                                                                                        "Period: {} • Peak: {} ({})",
-                                                                                        format_watch_duration(range_total_secs, lang),
-                                                                                        format_watch_duration(peak.watch_seconds, lang),
-                                                                                        peak.full_label
-                                                                                    ),
-                                                                                }
-                                                                            } else {
-                                                                                tr(
-                                                                                    lang,
-                                                                                    "Noch keine Wiedergabezeit in diesem Zeitraum",
-                                                                                    "No watch time recorded in this period yet",
+                                                                                fmt3(
+                                                                                    s.dashboard_chart_summary_tpl,
+                                                                                    "{total}",
+                                                                                    &format_watch_duration(range_total_secs, lang),
+                                                                                    "{peak}",
+                                                                                    &format_watch_duration(peak.watch_seconds, lang),
+                                                                                    "{label}",
+                                                                                    &peak.full_label,
                                                                                 )
-                                                                                .to_string()
+                                                                            } else {
+                                                                                s.dashboard_chart_empty.to_string()
                                                                             },
                                                                         ),
                                                                 ),
@@ -617,25 +540,21 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 .gap(px(5.0))
                                                                 .child(render_range_pill(
                                                                     "dash-range-7d",
-                                                                    tr(lang, "7 Tage", "7 Days"),
+                                                                    s.dashboard_range_7d,
                                                                     range == WatchStatsRange::Days7,
                                                                     WatchStatsRange::Days7,
                                                                     cx,
                                                                 ))
                                                                 .child(render_range_pill(
                                                                     "dash-range-30d",
-                                                                    tr(lang, "30 Tage", "30 Days"),
+                                                                    s.dashboard_range_30d,
                                                                     range == WatchStatsRange::Days30,
                                                                     WatchStatsRange::Days30,
                                                                     cx,
                                                                 ))
                                                                 .child(render_range_pill(
                                                                     "dash-range-12m",
-                                                                    tr(
-                                                                        lang,
-                                                                        "12 Monate",
-                                                                        "12 Months",
-                                                                    ),
+                                                                    s.dashboard_range_12m,
                                                                     range
                                                                         == WatchStatsRange::Months12,
                                                                     WatchStatsRange::Months12,
@@ -643,7 +562,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 ))
                                                                 .child(render_range_pill(
                                                                     "dash-range-years",
-                                                                    tr(lang, "Jahre", "Years"),
+                                                                    s.dashboard_range_years,
                                                                     range == WatchStatsRange::Years,
                                                                     WatchStatsRange::Years,
                                                                     cx,
@@ -680,21 +599,13 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 .text_sm()
                                                                 .font_weight(FontWeight::BOLD)
                                                                 .text_color(Theme::text_primary())
-                                                                .child(tr(
-                                                                    lang,
-                                                                    "Top-Kanäle",
-                                                                    "Top Channels",
-                                                                )),
+                                                                .child(s.dashboard_top_channels),
                                                         )
                                                         .child(
                                                             div()
                                                                 .text_size(px(11.0))
                                                                 .text_color(Theme::text_muted())
-                                                                .child(tr(
-                                                                    lang,
-                                                                    "Gesamt",
-                                                                    "All time",
-                                                                )),
+                                                                .child(s.dashboard_all_time),
                                                         ),
                                                 )
                                                 .child(if stats.top_channels.is_empty() {
@@ -716,11 +627,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 .text_xs()
                                                                 .text_color(Theme::text_muted())
                                                                 .text_center()
-                                                                .child(tr(
-                                                                    lang,
-                                                                    "Starte Videos, um deine meistgeschauten Kanäle hier zu sehen.",
-                                                                    "Watch videos to see your most-watched channels here.",
-                                                                )),
+                                                                .child(s.dashboard_top_channels_empty),
                                                         )
                                                         .into_any_element()
                                                 } else {
@@ -841,11 +748,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                                 .text_sm()
                                                                 .font_weight(FontWeight::BOLD)
                                                                 .text_color(Theme::text_primary())
-                                                                .child(tr(
-                                                                    lang,
-                                                                    "Verlauf",
-                                                                    "Watch History",
-                                                                )),
+                                                                .child(s.dashboard_history_title),
                                                         )
                                                         .child(
                                                             div()
@@ -884,11 +787,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                             .on_click(cx.listener(|this, _, _, cx| {
                                                                 this.open_clear_history_modal(cx);
                                                             }))
-                                                            .child(tr(
-                                                                lang,
-                                                                "Verlauf leeren",
-                                                                "Clear history",
-                                                            )),
+                                                            .child(s.dashboard_history_clear),
                                                     )
                                                 }),
                                         )
@@ -909,11 +808,7 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
                                                     div()
                                                         .text_xs()
                                                         .text_color(Theme::text_muted())
-                                                        .child(tr(
-                                                            lang,
-                                                            "Dein Verlauf ist noch leer – gespielte Videos erscheinen hier automatisch.",
-                                                            "Your watch history is empty – played videos will appear here automatically.",
-                                                        )),
+                                                        .child(s.dashboard_history_empty),
                                                 )
                                                 .into_any_element()
                                         } else {
@@ -1231,7 +1126,7 @@ fn render_history_row(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon("icons/check.svg", 10.0, gpui::white().into())),
+                            .child(icon("icons/check.svg", 10.0, gpui::white())),
                     )
                 }),
         )

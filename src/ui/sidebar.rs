@@ -1,9 +1,9 @@
 use crate::assets::icon;
-use crate::i18n::{playlist_count_label, tr};
-use crate::models::{AppLanguage, PlaylistDropSide};
+use crate::i18n::{fmt1, playlist_count_label, t};
+use crate::models::PlaylistDropSide;
 use crate::theme::Theme;
 use crate::ui::playlist_view::DraggedPlaylist;
-use crate::ui::{AppTooltipTarget, AppView, Screen, SidebarPlaylistAction};
+use crate::ui::{AppTooltipTarget, AppView, CustomTooltipHover, Screen, SidebarPlaylistAction};
 use gpui::{
     Bounds, Context, DragMoveEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
@@ -311,11 +311,9 @@ fn render_collapsed_sidebar_rail(
         let grp = SharedString::from("grp-rail-back-overview");
         let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
         let btn_bounds_hover = btn_bounds.clone();
-        let tooltip_title = tr(lang, "Zurück", "Back").to_string();
-        let tooltip_sub = match lang {
-            AppLanguage::De => format!("Zurück zu {}", target_name),
-            AppLanguage::En => format!("Back to {}", target_name),
-        };
+        let s = t(lang);
+        let tooltip_title = s.common_back.to_string();
+        let tooltip_sub = fmt1(s.sidebar_back_to_tpl, "{target}", &target_name);
         div()
             .w_full()
             .h(px(38.0 * back_btn_t))
@@ -344,11 +342,13 @@ fn render_collapsed_sidebar_rail(
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             this.set_custom_tooltip_hover(
-                                AppTooltipTarget::SidebarRail,
-                                btn_bounds_hover.get(),
-                                tooltip_title.clone(),
-                                tooltip_sub.clone(),
-                                140,
+                                CustomTooltipHover {
+                                    target: AppTooltipTarget::SidebarRail,
+                                    bounds: btn_bounds_hover.get(),
+                                    title: tooltip_title.clone(),
+                                    subtitle: tooltip_sub.clone(),
+                                    delay_ms: 140,
+                                },
                                 *hovered,
                                 cx,
                             );
@@ -412,11 +412,13 @@ fn render_collapsed_sidebar_rail(
                         .justify_center()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             this.set_custom_tooltip_hover(
-                                AppTooltipTarget::SidebarRail,
-                                btn_bounds_hover.get(),
-                                tr(lang, "Seitenleiste ausklappen", "Expand sidebar").to_string(),
-                                String::new(),
-                                160,
+                                CustomTooltipHover {
+                                    target: AppTooltipTarget::SidebarRail,
+                                    bounds: btn_bounds_hover.get(),
+                                    title: t(lang).sidebar_expand.to_string(),
+                                    subtitle: String::new(),
+                                    delay_ms: 160,
+                                },
                                 *hovered,
                                 cx,
                             );
@@ -460,8 +462,8 @@ fn render_collapsed_sidebar_rail(
                 .child({
                     let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
                     let btn_bounds_hover = btn_bounds.clone();
-                    let dash_label = tr(lang, "Dashboard", "Dashboard");
-                    let dash_sub = tr(lang, "Verlauf & Statistiken", "History & Statistics");
+                    let dash_label = t(lang).sidebar_dashboard;
+                    let dash_sub = t(lang).sidebar_dashboard_sub;
                     div()
                         .relative()
                         .w_full()
@@ -510,11 +512,13 @@ fn render_collapsed_sidebar_rail(
                                 .justify_center()
                                 .on_hover(cx.listener(move |this, hovered, _, cx| {
                                     this.set_custom_tooltip_hover(
-                                        AppTooltipTarget::SidebarRail,
-                                        btn_bounds_hover.get(),
-                                        dash_label.to_string(),
-                                        dash_sub.to_string(),
-                                        140,
+                                        CustomTooltipHover {
+                                            target: AppTooltipTarget::SidebarRail,
+                                            bounds: btn_bounds_hover.get(),
+                                            title: dash_label.to_string(),
+                                            subtitle: dash_sub.to_string(),
+                                            delay_ms: 140,
+                                        },
                                         *hovered,
                                         cx,
                                     );
@@ -537,7 +541,7 @@ fn render_collapsed_sidebar_rail(
                                     "icons/home.svg",
                                     18.0,
                                     if dashboard_active {
-                                        gpui::white().into()
+                                        gpui::white()
                                     } else {
                                         Theme::text_secondary()
                                     },
@@ -549,7 +553,7 @@ fn render_collapsed_sidebar_rail(
                     let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
                     let btn_bounds_hover = btn_bounds.clone();
                     let count_sub = playlist_count_label(lang, data.total_playlists);
-                    let all_label = tr(lang, "Alle Playlisten", "All Playlists");
+                    let all_label = t(lang).sidebar_all_playlists;
                     div()
                         .w_full()
                         .flex()
@@ -604,11 +608,13 @@ fn render_collapsed_sidebar_rail(
                                         .justify_center()
                                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                                             this.set_custom_tooltip_hover(
-                                                AppTooltipTarget::SidebarRail,
-                                                btn_bounds_hover.get(),
-                                                all_label.to_string(),
-                                                count_sub.clone(),
-                                                140,
+                                                CustomTooltipHover {
+                                                    target: AppTooltipTarget::SidebarRail,
+                                                    bounds: btn_bounds_hover.get(),
+                                                    title: all_label.to_string(),
+                                                    subtitle: count_sub.clone(),
+                                                    delay_ms: 140,
+                                                },
                                                 *hovered,
                                                 cx,
                                             );
@@ -655,7 +661,7 @@ fn render_collapsed_sidebar_rail(
                                             "icons/layers.svg",
                                             18.0,
                                             if all_active || all_drop_hover {
-                                                gpui::white().into()
+                                                gpui::white()
                                             } else {
                                                 Theme::text_secondary()
                                             },
@@ -837,11 +843,13 @@ fn render_collapsed_sidebar_rail(
                                         .justify_center()
                                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                                             this.set_custom_tooltip_hover(
-                                                AppTooltipTarget::SidebarRail,
-                                                btn_bounds_hover.get(),
-                                                fname_tt.clone(),
-                                                count_sub.clone(),
-                                                140,
+                                                CustomTooltipHover {
+                                                    target: AppTooltipTarget::SidebarRail,
+                                                    bounds: btn_bounds_hover.get(),
+                                                    title: fname_tt.clone(),
+                                                    subtitle: count_sub.clone(),
+                                                    delay_ms: 140,
+                                                },
                                                 *hovered,
                                                 cx,
                                             );
@@ -896,7 +904,7 @@ fn render_collapsed_sidebar_rail(
                                                 .text_xs()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(if is_active {
-                                                    gpui::white().into()
+                                                    gpui::white()
                                                 } else {
                                                     Theme::text_primary()
                                                 })
@@ -932,12 +940,13 @@ fn render_collapsed_sidebar_rail(
                         .justify_center()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             this.set_custom_tooltip_hover(
-                                AppTooltipTarget::SidebarRail,
-                                btn_bounds_hover.get(),
-                                tr(lang, "Neuer Ordner", "New Folder").to_string(),
-                                tr(lang, "Neuen Ordner erstellen", "Create a new folder")
-                                    .to_string(),
-                                140,
+                                CustomTooltipHover {
+                                    target: AppTooltipTarget::SidebarRail,
+                                    bounds: btn_bounds_hover.get(),
+                                    title: t(lang).sidebar_new_folder.to_string(),
+                                    subtitle: t(lang).sidebar_new_folder_sub.to_string(),
+                                    delay_ms: 140,
+                                },
                                 *hovered,
                                 cx,
                             );
@@ -976,30 +985,21 @@ fn render_collapsed_sidebar_rail(
             let action_t = data.playlist_action_t;
             let action_clickable = data.playlist_action_clickable;
             let is_syncing = data.is_syncing;
+            let s = t(lang);
             let (icon_path, tooltip_title, tooltip_sub) = match &action {
                 SidebarPlaylistAction::AddVideo { .. } => (
                     "icons/plus.svg",
-                    tr(lang, "Video hinzufügen", "Add Video").to_string(),
-                    tr(
-                        lang,
-                        "YouTube-Video per Link hinzufügen",
-                        "Add YouTube video via link",
-                    )
-                    .to_string(),
+                    s.sidebar_add_video.to_string(),
+                    s.sidebar_add_video_sub.to_string(),
                 ),
                 SidebarPlaylistAction::SyncYoutube { .. } => (
                     "icons/refresh.svg",
                     if is_syncing {
-                        tr(lang, "Synchronisiere...", "Syncing...").to_string()
+                        s.sidebar_syncing.to_string()
                     } else {
-                        tr(lang, "Mit YouTube synchronisieren", "Sync with YouTube").to_string()
+                        s.sidebar_sync_youtube.to_string()
                     },
-                    tr(
-                        lang,
-                        "Aktualisiert die Videos und behält den Geschaut-Status",
-                        "Updates videos while preserving watched status",
-                    )
-                    .to_string(),
+                    s.sidebar_sync_youtube_sub.to_string(),
                 ),
             };
             let is_sync_action = matches!(action, SidebarPlaylistAction::SyncYoutube { .. });
@@ -1043,11 +1043,13 @@ fn render_collapsed_sidebar_rail(
                                         .cursor_pointer()
                                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                                             this.set_custom_tooltip_hover(
-                                                AppTooltipTarget::SidebarRail,
-                                                btn_bounds_hover.get(),
-                                                tooltip_title.clone(),
-                                                tooltip_sub.clone(),
-                                                140,
+                                                CustomTooltipHover {
+                                                    target: AppTooltipTarget::SidebarRail,
+                                                    bounds: btn_bounds_hover.get(),
+                                                    title: tooltip_title.clone(),
+                                                    subtitle: tooltip_sub.clone(),
+                                                    delay_ms: 140,
+                                                },
                                                 *hovered,
                                                 cx,
                                             );
@@ -1135,16 +1137,13 @@ fn render_collapsed_sidebar_rail(
                         .justify_center()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             this.set_custom_tooltip_hover(
-                                AppTooltipTarget::SidebarRail,
-                                btn_bounds_hover.get(),
-                                "YT Playlist".to_string(),
-                                tr(
-                                    lang,
-                                    "YouTube-Playlist importieren",
-                                    "Import YouTube playlist",
-                                )
-                                .to_string(),
-                                140,
+                                CustomTooltipHover {
+                                    target: AppTooltipTarget::SidebarRail,
+                                    bounds: btn_bounds_hover.get(),
+                                    title: "YT Playlist".to_string(),
+                                    subtitle: t(lang).modal_import_youtube_title.to_string(),
+                                    delay_ms: 140,
+                                },
                                 *hovered,
                                 cx,
                             );
@@ -1163,7 +1162,7 @@ fn render_collapsed_sidebar_rail(
                             .absolute()
                             .inset_0(),
                         )
-                        .child(icon("icons/download.svg", 16.0, gpui::white().into()))
+                        .child(icon("icons/download.svg", 16.0, gpui::white()))
                 })
                 .child({
                     let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
@@ -1181,16 +1180,13 @@ fn render_collapsed_sidebar_rail(
                         .justify_center()
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             this.set_custom_tooltip_hover(
-                                AppTooltipTarget::SidebarRail,
-                                btn_bounds_hover.get(),
-                                tr(lang, "Eigene Playlist", "Custom Playlist").to_string(),
-                                tr(
-                                    lang,
-                                    "Neue eigene Playlist erstellen",
-                                    "Create a new custom playlist",
-                                )
-                                .to_string(),
-                                140,
+                                CustomTooltipHover {
+                                    target: AppTooltipTarget::SidebarRail,
+                                    bounds: btn_bounds_hover.get(),
+                                    title: t(lang).sidebar_custom_playlist.to_string(),
+                                    subtitle: t(lang).sidebar_custom_playlist_sub.to_string(),
+                                    delay_ms: 140,
+                                },
                                 *hovered,
                                 cx,
                             );
@@ -1209,7 +1205,7 @@ fn render_collapsed_sidebar_rail(
                             .absolute()
                             .inset_0(),
                         )
-                        .child(icon("icons/plus.svg", 16.0, gpui::white().into()))
+                        .child(icon("icons/plus.svg", 16.0, gpui::white()))
                 }),
         )
 }
@@ -1287,7 +1283,7 @@ fn render_expanded_sidebar_panel(
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Theme::text_secondary())
                                     .group_hover(grp, |s| s.text_color(Theme::text_primary()))
-                                    .child(tr(lang, "Zurück", "Back")),
+                                    .child(t(lang).common_back),
                             ),
                     ),
             )
@@ -1314,7 +1310,7 @@ fn render_expanded_sidebar_panel(
                         .text_size(px(11.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(Theme::text_muted())
-                        .child(tr(lang, "ORDNER", "FOLDERS")),
+                        .child(t(lang).sidebar_folders_heading),
                 )
                 .child(
                     div()
@@ -1339,12 +1335,13 @@ fn render_expanded_sidebar_panel(
                                 .justify_center()
                                 .on_hover(cx.listener(move |this, hovered, _, cx| {
                                     this.set_custom_tooltip_hover(
-                                        AppTooltipTarget::SidebarRail,
-                                        btn_bounds_hover.get(),
-                                        tr(lang, "Neuer Ordner", "New Folder").to_string(),
-                                        tr(lang, "Neuen Ordner erstellen", "Create a new folder")
-                                            .to_string(),
-                                        160,
+                                        CustomTooltipHover {
+                                            target: AppTooltipTarget::SidebarRail,
+                                            bounds: btn_bounds_hover.get(),
+                                            title: t(lang).sidebar_new_folder.to_string(),
+                                            subtitle: t(lang).sidebar_new_folder_sub.to_string(),
+                                            delay_ms: 160,
+                                        },
                                         *hovered,
                                         cx,
                                     );
@@ -1388,12 +1385,13 @@ fn render_expanded_sidebar_panel(
                                 .justify_center()
                                 .on_hover(cx.listener(move |this, hovered, _, cx| {
                                     this.set_custom_tooltip_hover(
-                                        AppTooltipTarget::SidebarRail,
-                                        btn_bounds_hover.get(),
-                                        tr(lang, "Seitenleiste einklappen", "Collapse sidebar")
-                                            .to_string(),
-                                        String::new(),
-                                        160,
+                                        CustomTooltipHover {
+                                            target: AppTooltipTarget::SidebarRail,
+                                            bounds: btn_bounds_hover.get(),
+                                            title: t(lang).sidebar_collapse.to_string(),
+                                            subtitle: String::new(),
+                                            delay_ms: 160,
+                                        },
                                         *hovered,
                                         cx,
                                     );
@@ -1444,13 +1442,13 @@ fn render_expanded_sidebar_panel(
                         .bg(if dashboard_active {
                             Theme::primary_indigo_soft()
                         } else {
-                            gpui::transparent_black().into()
+                            gpui::transparent_black()
                         })
                         .border_1()
                         .border_color(if dashboard_active {
                             Theme::primary_indigo_border()
                         } else {
-                            gpui::transparent_black().into()
+                            gpui::transparent_black()
                         })
                         .hover(move |s| {
                             if dashboard_active {
@@ -1509,7 +1507,7 @@ fn render_expanded_sidebar_panel(
                                 .bg(if all_drop_hover || all_active {
                                     Theme::primary_indigo_soft()
                                 } else {
-                                    gpui::transparent_black().into()
+                                    gpui::transparent_black()
                                 })
                                 .border_1()
                                 .border_color(if all_drop_hover {
@@ -1517,7 +1515,7 @@ fn render_expanded_sidebar_panel(
                                 } else if all_active {
                                     Theme::primary_indigo_border()
                                 } else {
-                                    gpui::transparent_black().into()
+                                    gpui::transparent_black()
                                 })
                                 .hover(move |s| {
                                     if all_active {
@@ -1581,7 +1579,7 @@ fn render_expanded_sidebar_panel(
                                                     Theme::text_secondary()
                                                 })
                                                 .truncate()
-                                                .child(tr(lang, "Alle Playlisten", "All Playlists")),
+                                                .child(t(lang).sidebar_all_playlists),
                                         ),
                                 )
                                 .child(
@@ -1602,7 +1600,7 @@ fn render_expanded_sidebar_panel(
                                         .text_size(px(10.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(if all_active {
-                                            gpui::white().into()
+                                            gpui::white()
                                         } else {
                                             Theme::text_muted()
                                         })
@@ -1741,7 +1739,7 @@ fn render_expanded_sidebar_panel(
                                         .bg(if is_drop_hover || is_active {
                                             Theme::primary_indigo_soft()
                                         } else {
-                                            gpui::transparent_black().into()
+                                            gpui::transparent_black()
                                         })
                                         .border_1()
                                         .border_color(if is_drop_hover {
@@ -1749,7 +1747,7 @@ fn render_expanded_sidebar_panel(
                                         } else if is_active {
                                             Theme::primary_indigo_border()
                                         } else {
-                                            gpui::transparent_black().into()
+                                            gpui::transparent_black()
                                         })
                                         .hover(move |s| {
                                             if is_active {
@@ -1885,7 +1883,7 @@ fn render_expanded_sidebar_panel(
                                                                 Theme::text_muted(),
                                                             )
                                                             .group_hover(btn_grp, |s| {
-                                                                s.text_color(gpui::white())
+                                                                s.text_color(Theme::text_primary())
                                                             }),
                                                         )
                                                 })
@@ -1945,7 +1943,7 @@ fn render_expanded_sidebar_panel(
                                                         .text_size(px(10.0))
                                                         .font_weight(FontWeight::BOLD)
                                                         .text_color(if is_active {
-                                                            gpui::white().into()
+                                                            gpui::white()
                                                         } else {
                                                             Theme::text_muted()
                                                         })
@@ -1974,17 +1972,13 @@ fn render_expanded_sidebar_panel(
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Theme::text_secondary())
-                                    .child(tr(lang, "Noch keine Ordner", "No folders yet")),
+                                    .child(t(lang).sidebar_no_folders),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(Theme::text_muted())
-                                    .child(tr(
-                                        lang,
-                                        "Klicke oben auf das Ordner-Plus-Icon, um Ordner anzulegen.",
-                                        "Click the folder-plus icon above to create folders.",
-                                    )),
+                                    .child(t(lang).sidebar_no_folders_hint),
                             ),
                     )
                 }),
@@ -2002,16 +1996,15 @@ fn render_expanded_sidebar_panel(
             let action_clickable = data.playlist_action_clickable;
             let is_syncing = data.is_syncing;
             let is_sync_action = matches!(action, SidebarPlaylistAction::SyncYoutube { .. });
+            let s = t(lang);
             let (icon_path, label) = match &action {
-                SidebarPlaylistAction::AddVideo { .. } => {
-                    ("icons/plus.svg", tr(lang, "Video hinzufügen", "Add Video"))
-                }
+                SidebarPlaylistAction::AddVideo { .. } => ("icons/plus.svg", s.sidebar_add_video),
                 SidebarPlaylistAction::SyncYoutube { .. } => (
                     "icons/refresh.svg",
                     if is_syncing {
-                        tr(lang, "Synchronisiere...", "Syncing...")
+                        s.sidebar_syncing
                     } else {
-                        tr(lang, "Synchronisieren", "Sync Playlist")
+                        s.sidebar_sync_playlist
                     },
                 ),
             };
@@ -2055,26 +2048,19 @@ fn render_expanded_sidebar_panel(
                                         .when(is_sync_action, |sb| {
                                             sb.on_hover(cx.listener(move |this, hovered, _, cx| {
                                                 this.set_custom_tooltip_hover(
-                                                    AppTooltipTarget::SidebarRail,
-                                                    btn_bounds_hover.get(),
-                                                    if is_syncing {
-                                                        tr(lang, "Synchronisiere...", "Syncing...")
-                                                            .to_string()
-                                                    } else {
-                                                        tr(
-                                                            lang,
-                                                            "Mit YouTube synchronisieren",
-                                                            "Sync with YouTube",
-                                                        )
-                                                        .to_string()
+                                                    CustomTooltipHover {
+                                                        target: AppTooltipTarget::SidebarRail,
+                                                        bounds: btn_bounds_hover.get(),
+                                                        title: if is_syncing {
+                                                            t(lang).sidebar_syncing.to_string()
+                                                        } else {
+                                                            t(lang).sidebar_sync_youtube.to_string()
+                                                        },
+                                                        subtitle: t(lang)
+                                                            .sidebar_sync_youtube_sub
+                                                            .to_string(),
+                                                        delay_ms: 180,
                                                     },
-                                                    tr(
-                                                        lang,
-                                                        "Aktualisiert die Videos und behält den Geschaut-Status",
-                                                        "Updates videos while preserving watched status",
-                                                    )
-                                                    .to_string(),
-                                                    180,
                                                     *hovered,
                                                     cx,
                                                 );
@@ -2172,7 +2158,7 @@ fn render_expanded_sidebar_panel(
                             this.clear_tooltip(cx);
                             this.open_import_youtube_modal(window, cx);
                         }))
-                        .child(icon("icons/download.svg", 15.0, gpui::white().into()))
+                        .child(icon("icons/download.svg", 15.0, gpui::white()))
                         .child("YT Playlist"),
                 )
                 .child(
@@ -2195,8 +2181,8 @@ fn render_expanded_sidebar_panel(
                             this.clear_tooltip(cx);
                             this.open_create_playlist_modal(window, cx);
                         }))
-                        .child(icon("icons/plus.svg", 15.0, gpui::white().into()))
-                        .child(tr(lang, "Eigene Playlist", "Custom Playlist")),
+                        .child(icon("icons/plus.svg", 15.0, gpui::white()))
+                        .child(t(lang).sidebar_custom_playlist),
                 ),
         )
 }

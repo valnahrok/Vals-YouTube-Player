@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="assets/app_icon.png" alt="Val's YouTube Player Logo" width="84" />
-  <h1>Val's YouTube Player (VYTP)</h1>
+  <img src="assets/app_icon.png" alt="Val's Video Player Logo" width="84" />
+  <h1>Val's Video Player</h1>
   <p>
-    <strong>A fast, distraction-free Windows desktop app for managing and watching your YouTube playlists, music mixes, and live streams — 100% vibecoded.</strong>
+    <strong>A Player for YouTube</strong> — a fast, distraction-free Windows desktop app for managing and watching your YouTube playlists, music mixes, and live streams — 100% vibecoded.
   </p>
 
   <p>
@@ -14,14 +14,14 @@
 </div>
 
 <p align="center">
-  <img src="docs/preview.jpg" alt="Val's YouTube Player — Playlist Overview" width="100%" />
+  <img src="docs/preview.jpg" alt="Val's Video Player — Playlist Overview" width="100%" />
 </p>
 
 ---
 
-## ✨ What is Val's YouTube Player?
+## ✨ What is Val's Video Player?
 
-**Val's YouTube Player (VYTP)** turns your favorite YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a clean, dedicated desktop library. No cluttered browser tabs, no algorithmic rabbit holes, and no YouTube account required — just your curated playlists, your folders, and seamless playback right where you left off.
+**Val's Video Player** — a player for YouTube — turns your favorite YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a clean, dedicated desktop library. No cluttered browser tabs, no algorithmic rabbit holes, and no YouTube account required — just your curated playlists, your folders, and seamless playback right where you left off.
 
 > **⚡ 100% Vibecoded**  
 > Every single line of this project — from the native Rust & GPUI interface, animations, and WebView2 player bridge to the custom icons and multilingual Windows installer — was **100% vibecoded** through iterative AI-assisted development.
@@ -51,11 +51,11 @@
 - **📌 Automatic Progress & Resume**  
   Automatically remembers which video you watched last, saves your exact playback timestamp, marks completed videos as watched, and lets you resume any playlist in one click.
 
-- **🌍 Bilingual Interface (EN / DE)**  
-  Switch instantly between **English** and **German** right from the titlebar. The Windows installer automatically detects your system language as well.
+- **🌍 Languages & 3 Built-In Themes (EN / DE)**  
+  Switch between **English** and **German** and pick from **3 themes** (*Default*, *Light*, and *Slate*) with live preview in the Options dialog. The Windows installer automatically detects your system language as well.
 
 - **🔒 100% Local & Private**  
-  All playlists, folders, settings, watch history, and statistics stay locally on your machine in an embedded SQLite database (`%APPDATA%\ValsYouTubePlayer\vytp.db`) alongside cached thumbnails.
+  All playlists, folders, settings, watch history, and statistics stay locally on your machine in an embedded SQLite database (`%APPDATA%\ValsVideoPlayer\vvp.db`) alongside cached thumbnails.
 
 ---
 

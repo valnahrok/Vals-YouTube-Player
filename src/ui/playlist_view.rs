@@ -1,5 +1,5 @@
 use crate::assets::{APP_ICON_ASSET, icon};
-use crate::i18n::{tr, video_of_total_label};
+use crate::i18n::{t, video_of_total_label};
 use crate::models::{
     AppLanguage, Playlist, PlaylistDropSide, PlaylistSortMode, PlaylistStats, VideoItem,
     format_duration,
@@ -12,7 +12,8 @@ use crate::ui::sidebar::{
     resolve_sidebar_rail_tooltip,
 };
 use crate::ui::{
-    AppTooltipTarget, AppView, PlaylistSourceFilter, ScrollbarTarget, VideoFilter,
+    AppTooltipTarget, AppView, CustomTooltipHover, PlaylistSourceFilter, ScrollbarTarget,
+    VideoFilter,
 };
 use gpui::{
     Bounds, Context, DragMoveEvent, Entity, FontWeight, InteractiveElement, IntoElement,
@@ -197,33 +198,19 @@ pub fn render_playlists_grid_view(
         {
             let is_rail = app.active_tooltip == Some(AppTooltipTarget::SidebarRail);
             let is_card_folder = app.active_tooltip == Some(AppTooltipTarget::CardFolder);
+            let s = t(lang);
             let target_info: Option<(String, String)> = match app.active_tooltip {
                 Some(AppTooltipTarget::CardEdit) => Some((
-                    tr(lang, "Playlist bearbeiten", "Edit Playlist").to_string(),
-                    tr(
-                        lang,
-                        "Name und Ordner dieser Playlist bearbeiten",
-                        "Edit this playlist's name and folder",
-                    )
-                    .to_string(),
+                    s.playlists_tooltip_edit_title.to_string(),
+                    s.playlists_tooltip_edit_sub.to_string(),
                 )),
                 Some(AppTooltipTarget::CardResetWatched) => Some((
-                    tr(lang, "Gesehen zurücksetzen", "Reset Watched").to_string(),
-                    tr(
-                        lang,
-                        "Setzt Gesehen-Status & Fortschritt dieser Playlist zurück",
-                        "Resets watched status & progress for this playlist",
-                    )
-                    .to_string(),
+                    s.playlists_tooltip_reset_title.to_string(),
+                    s.playlists_tooltip_reset_sub.to_string(),
                 )),
                 Some(AppTooltipTarget::CardDelete) => Some((
-                    tr(lang, "Playlist löschen", "Delete Playlist").to_string(),
-                    tr(
-                        lang,
-                        "Entfernt diese Playlist nach Sicherheitsabfrage",
-                        "Removes this playlist after confirmation",
-                    )
-                    .to_string(),
+                    s.playlists_tooltip_delete_title.to_string(),
+                    s.playlists_tooltip_delete_sub.to_string(),
                 )),
                 Some(AppTooltipTarget::CardFolder) | Some(AppTooltipTarget::SidebarRail) => {
                     app.active_tooltip_custom.clone()
@@ -343,7 +330,7 @@ pub fn render_playlists_grid_view(
                                             )
                                             .child(render_source_filter_pill(
                                                 "src-filter-all",
-                                                tr(lang, "Alle", "All"),
+                                                t(lang).common_all,
                                                 source_filter == PlaylistSourceFilter::All,
                                                 PlaylistSourceFilter::All,
                                                 false,
@@ -359,7 +346,7 @@ pub fn render_playlists_grid_view(
                                             ))
                                             .child(render_source_filter_pill(
                                                 "src-filter-custom",
-                                                tr(lang, "Eigene", "Custom"),
+                                                t(lang).common_custom,
                                                 source_filter == PlaylistSourceFilter::Custom,
                                                 PlaylistSourceFilter::Custom,
                                                 false,
@@ -367,7 +354,7 @@ pub fn render_playlists_grid_view(
                                             ))
                                             .child(render_source_filter_pill(
                                                 "src-filter-no-folder",
-                                                tr(lang, "Ohne Ordner", "No Folder"),
+                                                t(lang).playlists_filter_no_folder,
                                                 source_filter == PlaylistSourceFilter::NoFolder,
                                                 PlaylistSourceFilter::NoFolder,
                                                 false,
@@ -387,11 +374,11 @@ pub fn render_playlists_grid_view(
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(Theme::text_muted())
-                                                    .child(tr(lang, "Sortieren:", "Sort:")),
+                                                    .child(t(lang).playlists_sort_label),
                                             )
                                             .child(render_sort_pill(
                                                 "sort-manual",
-                                                tr(lang, "Eigene Reihenfolge", "Custom Order"),
+                                                t(lang).playlists_sort_manual,
                                                 sort_mode == PlaylistSortMode::Manual,
                                                 PlaylistSortMode::Manual,
                                                 cx,
@@ -412,7 +399,7 @@ pub fn render_playlists_grid_view(
                                             ))
                                             .child(render_sort_pill(
                                                 "sort-progress",
-                                                tr(lang, "Fortschritt", "Progress"),
+                                                t(lang).playlists_sort_progress,
                                                 sort_mode == PlaylistSortMode::ProgressDesc,
                                                 PlaylistSortMode::ProgressDesc,
                                                 cx,
@@ -449,34 +436,21 @@ pub fn render_playlists_grid_view(
                                     cx.notify();
                                 }))
                                 .child(if ordered_indices.is_empty() {
+                                    let s = t(lang);
                                     let empty_msg = if active_folder_id.is_some() {
-                                        tr(
-                                            lang,
-                                            "Dieser Ordner enthält noch keine Playlisten. Ziehe eine Playlist aus „Alle Playlisten“ auf den Ordner oder bearbeite eine Playlist.",
-                                            "This folder has no playlists yet. Drag a playlist from \"All Playlists\" onto this folder or edit a playlist.",
-                                        )
+                                        s.playlists_empty_folder
                                     } else {
                                         match source_filter {
-                                            PlaylistSourceFilter::YouTube => tr(
-                                                lang,
-                                                "Keine importierten YouTube-Playlisten vorhanden.",
-                                                "No imported YouTube playlists found.",
-                                            ),
-                                            PlaylistSourceFilter::Custom => tr(
-                                                lang,
-                                                "Keine eigenen Playlisten vorhanden.",
-                                                "No custom playlists found.",
-                                            ),
-                                            PlaylistSourceFilter::NoFolder => tr(
-                                                lang,
-                                                "Alle Playlisten sind bereits einem Ordner zugeordnet.",
-                                                "All playlists are already assigned to a folder.",
-                                            ),
-                                            PlaylistSourceFilter::All => tr(
-                                                lang,
-                                                "Keine Playlisten vorhanden.",
-                                                "No playlists yet.",
-                                            ),
+                                            PlaylistSourceFilter::YouTube => {
+                                                s.playlists_empty_youtube
+                                            }
+                                            PlaylistSourceFilter::Custom => {
+                                                s.playlists_empty_custom
+                                            }
+                                            PlaylistSourceFilter::NoFolder => {
+                                                s.playlists_empty_no_folder
+                                            }
+                                            PlaylistSourceFilter::All => s.playlists_empty_all,
                                         }
                                     };
                             div()
@@ -580,7 +554,7 @@ pub fn render_playlists_grid_view(
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.scroll_playlists_to_top(cx);
                     }))
-                    .child(icon("icons/arrow-up.svg", 18.0, gpui::white().into())),
+                    .child(icon("icons/arrow-up.svg", 18.0, gpui::white())),
             )
         }),
         )
@@ -790,7 +764,7 @@ fn render_playlist_card(
                             div()
                                 .text_xs()
                                 .text_color(Theme::text_muted())
-                                .child(tr(lang, "Noch keine Videos", "No videos yet")),
+                                .child(t(lang).playlists_no_videos_yet),
                         )
                         .into_any_element()
                 })
@@ -826,7 +800,7 @@ fn render_playlist_card(
                         .child(if is_yt {
                             "YouTube"
                         } else {
-                            tr(lang, "Eigene", "Custom")
+                            t(lang).common_custom
                         }),
                 )
                 // Top-right badge (Recently Watched in primary indigo or Completed)
@@ -845,7 +819,7 @@ fn render_playlist_card(
                             .text_size(px(10.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(gpui::white())
-                            .child(tr(lang, "Zuletzt Angeschaut", "Recently Watched")),
+                            .child(t(lang).playlists_recently_watched),
                     )
                 })
                 .when(!is_playing && all_watched, |d| {
@@ -862,7 +836,7 @@ fn render_playlist_card(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon("icons/check.svg", 13.0, gpui::white().into())),
+                            .child(icon("icons/check.svg", 13.0, gpui::white())),
                     )
                 })
                 .when(!is_playing && has_resume, |d| {
@@ -881,10 +855,10 @@ fn render_playlist_card(
                             .text_size(px(10.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(gpui::white())
-                            .child(icon("icons/play.svg", 9.0, gpui::white().into()))
+                            .child(icon("icons/play.svg", 9.0, gpui::white()))
                             .child(format!(
                                 "{} • #{}",
-                                tr(lang, "Weiter", "Resume"),
+                                t(lang).common_resume,
                                 resume_idx + 1
                             )),
                     )
@@ -917,11 +891,13 @@ fn render_playlist_card(
                             .justify_center()
                             .on_hover(cx.listener(move |this, hovered, _, cx| {
                                 this.set_custom_tooltip_hover(
-                                    AppTooltipTarget::CardFolder,
-                                    btn_bounds_hover.get(),
-                                    fname.clone(),
-                                    String::new(),
-                                    140,
+                                    CustomTooltipHover {
+                                        target: AppTooltipTarget::CardFolder,
+                                        bounds: btn_bounds_hover.get(),
+                                        title: fname.clone(),
+                                        subtitle: String::new(),
+                                        delay_ms: 140,
+                                    },
                                     *hovered,
                                     cx,
                                 );
@@ -1058,7 +1034,7 @@ fn render_playlist_card(
                                             "{} / {} {}",
                                             watched,
                                             trackable,
-                                            tr(lang, "geschaut", "watched")
+                                            t(lang).common_watched
                                         )),
                                 )
                                 .child(
@@ -1103,11 +1079,11 @@ fn render_playlist_card(
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.start_playback(&pl_id_play, resume_idx, window, cx);
                                 }))
-                                .child(icon("icons/play.svg", 11.0, gpui::white().into()))
+                                .child(icon("icons/play.svg", 11.0, gpui::white()))
                                 .child(if has_resume {
-                                    tr(lang, "Weiter", "Resume")
+                                    t(lang).common_resume
                                 } else {
-                                    tr(lang, "Abspielen", "Play")
+                                    t(lang).common_play
                                 })
                                 .into_any_element()
                         } else {
@@ -1126,7 +1102,7 @@ fn render_playlist_card(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_playlist(&pid_open, cx);
                                 }))
-                                .child(tr(lang, "Öffnen", "Open"))
+                                .child(t(lang).common_open)
                                 .into_any_element()
                         })
                         // Right: Rename (Bearbeiten) + Reset Watched (Gesehen zurücksetzen) + Delete (Löschen)
@@ -1179,7 +1155,9 @@ fn render_playlist_card(
                                         )
                                         .child(
                                             icon("icons/edit.svg", 13.0, Theme::text_muted())
-                                                .group_hover(grp, |s| s.text_color(gpui::white())),
+                                                .group_hover(grp, |s| {
+                                                    s.text_color(Theme::text_primary())
+                                                }),
                                         )
                                 })
                                 .when(can_reset_watched, |d| {
@@ -1467,7 +1445,7 @@ pub fn render_playlist_detail_view(
                                         .gap(px(7.0))
                                         .child(render_filter_pill(
                                             "filter-all",
-                                            format!("{} ({})", tr(lang, "Alle", "All"), total),
+                                            format!("{} ({})", t(lang).common_all, total),
                                             filter == VideoFilter::All,
                                             VideoFilter::All,
                                             cx,
@@ -1477,7 +1455,7 @@ pub fn render_playlist_detail_view(
                                                 "filter-unwatched",
                                                 format!(
                                                     "{} ({})",
-                                                    tr(lang, "Ungesehen", "Unwatched"),
+                                                    t(lang).common_unwatched,
                                                     unwatched
                                                 ),
                                                 filter == VideoFilter::Unwatched,
@@ -1488,7 +1466,7 @@ pub fn render_playlist_detail_view(
                                                 "filter-watched",
                                                 format!(
                                                     "{} ({})",
-                                                    tr(lang, "Geschaut", "Watched"),
+                                                    t(lang).detail_filter_watched,
                                                     watched
                                                 ),
                                                 filter == VideoFilter::Watched,
@@ -1544,11 +1522,7 @@ pub fn render_playlist_detail_view(
                                                             s.text_color(gpui::white())
                                                         }),
                                                     )
-                                                    .child(tr(
-                                                        lang,
-                                                        "Gesehen zurücksetzen",
-                                                        "Reset Watched",
-                                                    )),
+                                                    .child(t(lang).playlists_tooltip_reset_title),
                                             )
                                         }),
                                 ),
@@ -1564,26 +1538,15 @@ pub fn render_playlist_detail_view(
                         .flex()
                         .flex_col()
                         .child(if filtered_count == 0 {
+                            let s = t(lang);
                             let msg = if total == 0 {
                                 if is_yt {
-                                    tr(
-                                        lang,
-                                        "Diese YouTube-Playlist enthält aktuell keine Videos. Klicke rechts oben auf Synchronisieren, um sie mit YouTube abzugleichen.",
-                                        "This YouTube playlist currently has no videos. Click Sync at the top right to fetch updates from YouTube.",
-                                    )
+                                    s.detail_empty_youtube
                                 } else {
-                                    tr(
-                                        lang,
-                                        "Diese Playlist enthält noch keine Videos. Klicke links in der Seitenleiste auf „Video hinzufügen“, um YouTube-Videos per Link hinzuzufügen.",
-                                        "This playlist has no videos yet. Click \"Add Video\" in the left sidebar to add YouTube videos by link.",
-                                    )
+                                    s.detail_empty_custom
                                 }
                             } else {
-                                tr(
-                                    lang,
-                                    "Keine Videos entsprechen dem aktuellen Filter.",
-                                    "No videos match the current filter.",
-                                )
+                                s.detail_empty_filtered
                             };
                             div()
                                 .flex_1()
@@ -1748,7 +1711,7 @@ pub fn render_playlist_detail_view(
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.scroll_detail_to_top(cx);
                             }))
-                            .child(icon("icons/arrow-up.svg", 18.0, gpui::white().into())),
+                            .child(icon("icons/arrow-up.svg", 18.0, gpui::white())),
                     )
                 })
                 // Floating Bottom-Right "Weiter schauen" Pill Card (Thumbnail -> "Video X von Y" -> Action Button)
@@ -1756,9 +1719,9 @@ pub fn render_playlist_detail_view(
                     let pid_thumb = pl_id.clone();
                     let pid_btn = pl_id.clone();
                     let btn_label = if has_resume_progress {
-                        tr(lang, "Weiter schauen", "Resume")
+                        t(lang).detail_resume_pill_title
                     } else {
-                        tr(lang, "Abspielen", "Play")
+                        t(lang).common_play
                     };
                     let resume_cache = app.playlist_image_cache.clone();
                     d.child(
@@ -1771,7 +1734,7 @@ pub fn render_playlist_detail_view(
                             .w(px(200.0))
                             .p(px(10.0))
                             .rounded(px(18.0))
-                            .bg(gpui::rgba(0x141621f4))
+                            .bg(Theme::bg_floating())
                             .border_1()
                             .border_color(Theme::border_strong())
                             .shadow_lg()
@@ -1866,7 +1829,7 @@ pub fn render_playlist_detail_view(
                                         this.clear_tooltip(cx);
                                         this.start_playback(&pid_btn, resume_idx, window, cx);
                                     }))
-                                    .child(icon("icons/play.svg", 12.0, gpui::white().into()))
+                                    .child(icon("icons/play.svg", 12.0, gpui::white()))
                                     .child(btn_label),
                             ),
                     )
@@ -2090,13 +2053,13 @@ fn render_video_card(
                         .font_weight(FontWeight::BOLD)
                         .text_color(gpui::white())
                         .when(is_current, |d| {
-                            d.child(icon("icons/play.svg", 10.0, gpui::white().into()))
+                            d.child(icon("icons/play.svg", 10.0, gpui::white()))
                         })
                         .child(if is_current {
                             format!(
                                 "#{:02} {}",
                                 original_idx + 1,
-                                tr(lang, "Aktiv", "Playing")
+                                t(lang).detail_badge_playing
                             )
                         } else {
                             format!("#{:02}", original_idx + 1)
@@ -2140,7 +2103,7 @@ fn render_video_card(
                                 },
                                 13.0,
                                 if is_watched {
-                                    gpui::white().into()
+                                    gpui::white()
                                 } else {
                                     Theme::text_secondary()
                                 },
@@ -2274,7 +2237,7 @@ fn render_video_card(
                                             .whitespace_nowrap()
                                             .child(format!(
                                                 "{} {}",
-                                                tr(lang, "ab", "at"),
+                                                t(lang).detail_resume_at,
                                                 format_duration(resume_secs as u64)
                                             )),
                                     )
@@ -2362,8 +2325,8 @@ fn render_empty_welcome(lang: AppLanguage, cx: &mut Context<AppView>) -> impl In
                 .inset_0()
                 .bg(gpui::linear_gradient(
                     180.0,
-                    gpui::linear_color_stop(gpui::rgba(0x161728ff), 0.0),
-                    gpui::linear_color_stop(gpui::rgba(0x09090dff), 1.0),
+                    gpui::linear_color_stop(Theme::welcome_gradient_start(), 0.0),
+                    gpui::linear_color_stop(Theme::welcome_gradient_end(), 1.0),
                 )),
         )
         .child(
@@ -2372,7 +2335,7 @@ fn render_empty_welcome(lang: AppLanguage, cx: &mut Context<AppView>) -> impl In
                 .max_w(px(540.0))
                 .p(px(38.0))
                 .rounded(px(22.0))
-                .bg(gpui::rgba(0x14151ee8))
+                .bg(Theme::welcome_card_bg())
                 .border_1()
                 .border_color(Theme::border_strong())
                 .shadow_lg()
@@ -2392,22 +2355,14 @@ fn render_empty_welcome(lang: AppLanguage, cx: &mut Context<AppView>) -> impl In
                         .font_weight(FontWeight::BOLD)
                         .text_color(Theme::text_primary())
                         .text_center()
-                        .child(tr(
-                            lang,
-                            "Willkommen bei Val's YouTube Player",
-                            "Welcome to Val's YouTube Player",
-                        )),
+                        .child(t(lang).playlists_welcome_title),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(Theme::text_secondary())
                         .text_center()
-                        .child(tr(
-                            lang,
-                            "Erstelle eigene Playlisten, importiere komplette YouTube-Playlisten per Link und behalte immer im Blick, welche Videos du schon geschaut hast.",
-                            "Create custom playlists, import full YouTube playlists by link, and always keep track of which videos you've already watched.",
-                        )),
+                        .child(t(lang).playlists_welcome_desc),
                 )
                 // Matching Equal-Width CTA Buttons: 1. YT Playlist (red) | 2. Eigene Playlist (indigo)
                 .child(
@@ -2436,7 +2391,7 @@ fn render_empty_welcome(lang: AppLanguage, cx: &mut Context<AppView>) -> impl In
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_import_youtube_modal(window, cx);
                                 }))
-                                .child(icon("icons/download.svg", 15.0, gpui::white().into()))
+                                .child(icon("icons/download.svg", 15.0, gpui::white()))
                                 .child("YT Playlist"),
                         )
                         .child(
@@ -2458,8 +2413,8 @@ fn render_empty_welcome(lang: AppLanguage, cx: &mut Context<AppView>) -> impl In
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_create_playlist_modal(window, cx);
                                 }))
-                                .child(icon("icons/plus.svg", 15.0, gpui::white().into()))
-                                .child(tr(lang, "Eigene Playlist", "Custom Playlist")),
+                                .child(icon("icons/plus.svg", 15.0, gpui::white()))
+                                .child(t(lang).sidebar_custom_playlist),
                         ),
                 ),
         )
@@ -2669,7 +2624,7 @@ fn render_vertical_scrollbar(
         } else if is_hovered {
             Theme::primary_indigo()
         } else {
-            gpui::rgba(0x7c829e88).into()
+            Theme::scrollbar_thumb()
         };
 
         track = track
@@ -2704,7 +2659,7 @@ fn render_vertical_scrollbar(
                         .right(px(2.0))
                         .w(px(8.0))
                         .rounded(px(999.0))
-                        .bg(gpui::rgba(0xffffff0f)),
+                        .bg(Theme::scrollbar_track()),
                 )
             })
             // Draggable scrollbar thumb

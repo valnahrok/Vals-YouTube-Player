@@ -31,6 +31,7 @@ impl LruImageCache {
         entity
     }
 
+    /// Drops every cached texture from GPU memory and resets the logical LRU clock.
     pub fn clear(&mut self, cx: &mut App) {
         for (_, (_, item)) in self.entries.drain() {
             if let Some(Ok(image)) = item.get() {
@@ -40,6 +41,7 @@ impl LruImageCache {
         self.tick = 0;
     }
 
+    /// Evicts the single least-recently-used texture to keep GPU/RAM usage within `self.capacity`.
     fn evict_oldest(&mut self, window: &mut Window, cx: &mut App) {
         let oldest_key = self
             .entries

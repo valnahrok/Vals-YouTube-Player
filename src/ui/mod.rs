@@ -7,13 +7,15 @@ pub mod sidebar;
 pub mod text_input;
 
 use crate::assets::{APP_ICON_ASSET, icon};
-use crate::i18n::tr;
+use crate::i18n::{
+    fmt1, t, update_available_label, update_failed_label, update_ready_size_label,
+};
 use crate::models::{
     AppLanguage, DashboardStats, LibraryData, Playlist, PlaylistDropSide, PlaylistFolder,
-    PlaylistSortMode, PlaylistSource, SavedWindowMode, SavedWindowState, WatchStatsRange,
-    channel_avatar_cache_key,
+    PlaylistSortMode, PlaylistSource, SavedWindowMode, SavedWindowState, ThemeMode,
+    WatchStatsRange, channel_avatar_cache_key,
 };
-use crate::player_bridge::{EmbeddedPlayer, IpcEventQueue, PlayerIpcEvent};
+use crate::player_bridge::{EmbeddedPlayer, FullscreenMetaUpdate, IpcEventQueue, PlayerIpcEvent};
 use crate::storage::{
     WatchActivityUpdate, cached_thumbnail_if_exists, cleanup_stale_webview_dirs,
     clear_watch_history, delete_watch_history_entry, flush_library, load_dashboard_stats,
@@ -54,6 +56,9 @@ const PLAY_PAUSE_MORPH_MS: f32 = 220.0;
 const SIDEBAR_ANIM_MS: f32 = 220.0;
 const BACK_BTN_ANIM_MS: f32 = 200.0;
 
+/// Smooth frame-synchronized scalar tween (cubic ease-out or cubic ease-in-out).
+/// Automatically requests the next animation frame from GPUI only while actively animating,
+/// costing 0 CPU wakeups once settled.
 #[derive(Debug, Clone, Copy)]
 struct TweenAnim {
     value: f32,
@@ -208,6 +213,7 @@ pub struct PlaybackSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTooltipTarget {
     AppFullscreen,
+    Options,
     Reload,
     Autoplay,
     Loop,
@@ -216,6 +222,38 @@ pub enum AppTooltipTarget {
     CardResetWatched,
     CardDelete,
     SidebarRail,
+}
+
+pub struct CustomTooltipHover {
+    pub target: AppTooltipTarget,
+    pub bounds: Option<Bounds<Pixels>>,
+    pub title: String,
+    pub subtitle: String,
+    pub delay_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionsTab {
+    General,
+    Update,
+    Info,
+}
+
+#[derive(Debug, Clone)]
+pub struct OptionsDraft {
+    pub active_tab: OptionsTab,
+    pub language: AppLanguage,
+    pub theme: ThemeMode,
+    pub lang_dropdown_open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppUpdateCheckState {
+    Idle,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Error(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +283,7 @@ pub enum ActiveModal {
     EditUserName,
     ConfirmClearHistory,
     UpdateNotes,
+    Options,
 }
 
 pub struct AppView {
@@ -289,10 +328,13 @@ pub struct AppView {
     last_bounds_save: Instant,
 
     pub active_modal: Option<ActiveModal>,
+    pub options_draft: Option<OptionsDraft>,
+    pub options_scroll_handle: ScrollHandle,
     pub update_available: Option<UpdateReleaseInfo>,
     pub update_banner_dismissed: bool,
     pub update_downloading: bool,
     pub update_error: Option<String>,
+    pub update_check_state: AppUpdateCheckState,
     pub update_notes_scroll_handle: ScrollHandle,
     pub modal_folder_id: Option<String>,
     pub modal_folder_dropdown_open: bool,
@@ -404,6 +446,7 @@ impl AppView {
         let ipc_queue = IpcEventQueue::new();
 
         let initial_lang = library.language;
+        Theme::set_mode(library.theme);
         let initial_dashboard_stats = load_dashboard_stats(WatchStatsRange::Days7, initial_lang);
 
         let mut app = Self {
@@ -446,10 +489,13 @@ impl AppView {
             scroll_anim_seq: 0,
             last_bounds_save: Instant::now(),
             active_modal: None,
+            options_draft: None,
+            options_scroll_handle: ScrollHandle::new(),
             update_available: None,
             update_banner_dismissed: false,
             update_downloading: false,
             update_error: None,
+            update_check_state: AppUpdateCheckState::Idle,
             update_notes_scroll_handle: ScrollHandle::new(),
             modal_folder_id: None,
             modal_folder_dropdown_open: false,
@@ -766,21 +812,12 @@ impl AppView {
     }
 
     pub fn lang(&self) -> AppLanguage {
+        if matches!(self.active_modal, Some(ActiveModal::Options))
+            && let Some(draft) = self.options_draft.as_ref()
+        {
+            return draft.language;
+        }
         self.library.language
-    }
-
-    pub fn toggle_language(&mut self, cx: &mut Context<Self>) {
-        self.library.language = self.library.language.toggled();
-        self.clear_tooltip(cx);
-        if let Some(player) = self.embedded_player.as_ref() {
-            player.set_language(self.library.language);
-        }
-        self.sync_fullscreen_meta();
-        self.save_library_silent();
-        if self.screen == Screen::Dashboard {
-            self.refresh_dashboard_stats(cx);
-        }
-        cx.notify();
     }
 
     pub fn selected_playlist(&self) -> Option<&Playlist> {
@@ -851,6 +888,7 @@ impl AppView {
                 self.library.muted,
                 &self.library.preferred_quality,
                 self.library.language,
+                self.library.theme,
             ) {
                 Ok(player) => {
                     self.embedded_player = Some(player);
@@ -917,15 +955,15 @@ impl AppView {
         let has_prev = pb.video_index > 0 || self.library.loop_playlist;
         let has_next = pb.video_index + 1 < total || self.library.loop_playlist;
         let position_label = format!("Video {} / {}", pb.video_index + 1, total);
-        player.sync_webview_fullscreen_meta(
-            &video.title,
-            &video.channel,
-            &position_label,
-            avatar_path.as_deref(),
+        player.sync_webview_fullscreen_meta(FullscreenMetaUpdate {
+            title: &video.title,
+            channel: &video.channel,
+            position_label: &position_label,
+            avatar_path: avatar_path.as_deref(),
             has_prev,
             has_next,
-            video.is_live_stream(),
-        );
+            is_live: video.is_live_stream(),
+        });
     }
 
     pub fn set_app_fullscreen(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -1018,16 +1056,13 @@ impl AppView {
 
     pub fn set_custom_tooltip_hover(
         &mut self,
-        target: AppTooltipTarget,
-        bounds: Option<Bounds<Pixels>>,
-        title: String,
-        subtitle: String,
-        delay_ms: u64,
+        req: CustomTooltipHover,
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
         self.tooltip_hover_seq = self.tooltip_hover_seq.wrapping_add(1);
         let seq = self.tooltip_hover_seq;
+        let target = req.target;
 
         if !hovered {
             if self.active_tooltip == Some(target) {
@@ -1044,12 +1079,12 @@ impl AppView {
             return;
         }
 
-        self.grid_tooltip_btn_bounds = bounds;
-        self.active_tooltip_custom = Some((title, subtitle));
+        self.grid_tooltip_btn_bounds = req.bounds;
+        self.active_tooltip_custom = Some((req.title, req.subtitle));
 
         cx.spawn(async move |weak, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(delay_ms))
+                .timer(Duration::from_millis(req.delay_ms))
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.tooltip_hover_seq == seq
@@ -1083,17 +1118,13 @@ impl AppView {
 
         // In App-Fullscreen, the space directly below the Titlebar Reload icon belongs to WebView2,
         // so mirror the Reload tooltip at the top of WebView2.
-        let lang = self.lang();
+        let s = t(self.lang());
         if self.app_fullscreen && self.active_tooltip == Some(AppTooltipTarget::Reload) {
             player.sync_webview_tooltip(
                 true,
-                tr(lang, "Player neu laden", "Reload player"),
-                tr(
-                    lang,
-                    "Lädt das aktuelle Video im Player erneut",
-                    "Reloads the current video in the player",
-                ),
-                208.0,
+                s.titlebar_reload_tooltip_title,
+                s.titlebar_reload_tooltip_sub,
+                168.0,
                 true,
             );
             return;
@@ -1117,12 +1148,8 @@ impl AppView {
             };
             player.sync_webview_tooltip(
                 true,
-                tr(lang, "App-Vollbild", "App Fullscreen"),
-                tr(
-                    lang,
-                    "Video im gesamten App-Fenster öffnen (F)",
-                    "Expand video to fill the app window (F)",
-                ),
+                s.player_fullscreen_title,
+                s.player_fullscreen_sub,
                 right_center_px,
                 false,
             );
@@ -1214,11 +1241,7 @@ impl AppView {
                     && this.active_modal.is_none()
                 {
                     this.open_playlist_detail_screen(cx);
-                    let msg = tr(
-                        this.lang(),
-                        "Wiedergabe nach 10 Min. Pause energiesparend beendet.",
-                        "Playback paused for 10 min – suspended to save power.",
-                    );
+                    let msg = t(this.lang()).toast_idle_suspended;
                     this.set_status_banner(msg, false, cx);
                 }
             });
@@ -1322,15 +1345,7 @@ impl AppView {
         if let Some((pid, idx)) = found {
             self.start_playback(&pid, idx, window, cx);
         } else {
-            self.set_status_banner(
-                tr(
-                    self.lang(),
-                    "Dieses Video befindet sich nicht mehr in einer deiner Playlisten.",
-                    "This video is no longer in any of your playlists.",
-                ),
-                true,
-                cx,
-            );
+            self.set_status_banner(t(self.lang()).toast_video_missing, true, cx);
         }
     }
 
@@ -2302,17 +2317,15 @@ impl AppView {
             if self.video_filter == VideoFilter::Watched {
                 self.video_filter = VideoFilter::All;
             }
-            let msg = match self.lang() {
-                AppLanguage::De => format!(
-                    "Fortschritt für {} Video{} zurückgesetzt.",
-                    cleared,
-                    if cleared == 1 { "" } else { "s" }
-                ),
-                AppLanguage::En => format!(
-                    "Progress reset for {} video{}.",
-                    cleared,
-                    if cleared == 1 { "" } else { "s" }
-                ),
+            let s = t(self.lang());
+            let msg = if cleared == 1 {
+                s.toast_progress_reset_one.to_string()
+            } else {
+                fmt1(
+                    s.toast_progress_reset_many_tpl,
+                    "{count}",
+                    &cleared.to_string(),
+                )
             };
             self.set_status_banner(msg, false, cx);
             self.save_library_silent();
@@ -2655,13 +2668,10 @@ impl AppView {
             .map(|f| f.name.clone());
         if self.library.assign_playlist_folder(playlist_id, folder_id) {
             self.save_library_silent();
-            let lang = self.lang();
+            let s = t(self.lang());
             let msg = match folder_name {
-                Some(name) => match lang {
-                    AppLanguage::De => format!("In Ordner „{}“ verschoben.", name),
-                    AppLanguage::En => format!("Moved to folder \"{}\".", name),
-                },
-                None => tr(lang, "Aus Ordner entfernt.", "Removed from folder.").to_string(),
+                Some(name) => fmt1(s.toast_moved_to_folder_tpl, "{name}", &name),
+                None => s.toast_removed_from_folder.to_string(),
             };
             self.set_status_banner(msg, false, cx);
         }
@@ -2678,27 +2688,17 @@ impl AppView {
             .selected_folder_id
             .clone()
             .filter(|fid| self.library.folder_exists(fid));
-        let lang = self.lang();
+        let s = t(self.lang());
         self.active_modal = Some(ActiveModal::CreatePlaylist);
         self.modal_input_primary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(
-                lang,
-                "z. B. Rust & GPUI Tutorials",
-                "e.g. Rust & GPUI Tutorials",
-            )
-            .into();
+            inp.placeholder = s.modal_create_playlist_placeholder_name.into();
             inp.clear(cx);
             window.focus(&inp.focus_handle, cx);
         });
         self.modal_input_secondary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(
-                lang,
-                "Kurze Beschreibung der Playlist...",
-                "Short playlist description...",
-            )
-            .into();
+            inp.placeholder = s.modal_create_playlist_placeholder_desc.into();
             inp.clear(cx);
         });
         cx.notify();
@@ -2760,13 +2760,13 @@ impl AppView {
         self.modal_error = None;
         self.modal_folder_dropdown_open = false;
         self.modal_folder_id = current_folder.filter(|fid| self.library.folder_exists(fid));
-        let lang = self.lang();
+        let s = t(self.lang());
         self.active_modal = Some(ActiveModal::EditPlaylist {
             playlist_id: playlist_id.to_string(),
         });
         self.modal_input_primary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(lang, "Playlist-Name", "Playlist name").into();
+            inp.placeholder = s.modal_edit_playlist_placeholder.into();
             inp.set_value(current_name, cx);
             window.focus(&inp.focus_handle, cx);
         });
@@ -2774,18 +2774,13 @@ impl AppView {
     }
 
     pub fn open_create_folder_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lang = self.lang();
+        let s = t(self.lang());
         self.hide_webview();
         self.modal_error = None;
         self.active_modal = Some(ActiveModal::CreateFolder);
         self.modal_input_primary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(
-                lang,
-                "z. B. Gaming, Musik, Tutorials",
-                "e.g. Gaming, Music, Tutorials",
-            )
-            .into();
+            inp.placeholder = s.modal_create_folder_placeholder.into();
             inp.clear(cx);
             window.focus(&inp.focus_handle, cx);
         });
@@ -2798,7 +2793,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let lang = self.lang();
+        let s = t(self.lang());
         let current_name = self
             .library
             .folders
@@ -2814,7 +2809,7 @@ impl AppView {
         });
         self.modal_input_primary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(lang, "Ordnername", "Folder name").into();
+            inp.placeholder = s.modal_rename_folder_placeholder.into();
             inp.set_value(current_name, cx);
             window.focus(&inp.focus_handle, cx);
         });
@@ -2838,17 +2833,111 @@ impl AppView {
     }
 
     pub fn open_edit_user_name_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lang = self.lang();
+        let s = t(self.lang());
         let current = self.library.user_name.clone();
         self.hide_webview();
         self.modal_error = None;
         self.active_modal = Some(ActiveModal::EditUserName);
         self.modal_input_primary.update(cx, |inp, cx| {
             inp.use_indigo_accent = true;
-            inp.placeholder = tr(lang, "z. B. Val", "e.g. Val").into();
+            inp.placeholder = s.modal_edit_user_name_placeholder.into();
             inp.set_value(current, cx);
             window.focus(&inp.focus_handle, cx);
         });
+        cx.notify();
+    }
+
+    pub fn open_options_modal(&mut self, cx: &mut Context<Self>) {
+        if self.screen == Screen::Player {
+            return;
+        }
+        self.clear_tooltip(cx);
+        self.hide_webview();
+        self.modal_error = None;
+        self.options_draft = Some(OptionsDraft {
+            active_tab: OptionsTab::General,
+            language: self.library.language,
+            theme: self.library.theme,
+            lang_dropdown_open: false,
+        });
+        self.active_modal = Some(ActiveModal::Options);
+        cx.notify();
+    }
+
+    pub fn set_options_tab(&mut self, tab: OptionsTab, cx: &mut Context<Self>) {
+        if let Some(draft) = self.options_draft.as_mut()
+            && (draft.active_tab != tab || draft.lang_dropdown_open)
+        {
+            draft.active_tab = tab;
+            draft.lang_dropdown_open = false;
+            self.options_scroll_handle
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_options_lang_dropdown(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self.options_draft.as_mut() {
+            draft.lang_dropdown_open = !draft.lang_dropdown_open;
+            cx.notify();
+        }
+    }
+
+    pub fn close_options_lang_dropdown(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self.options_draft.as_mut()
+            && draft.lang_dropdown_open
+        {
+            draft.lang_dropdown_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn update_options_draft_language(&mut self, language: AppLanguage, cx: &mut Context<Self>) {
+        if let Some(draft) = self.options_draft.as_mut() {
+            draft.language = language;
+            draft.lang_dropdown_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn update_options_draft_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
+        if let Some(draft) = self.options_draft.as_mut() {
+            draft.theme = theme;
+            draft.lang_dropdown_open = false;
+            Theme::set_mode(theme);
+            if let Some(player) = self.embedded_player.as_ref() {
+                player.set_theme(theme);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn save_options_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.options_draft.take() else {
+            self.active_modal = None;
+            cx.notify();
+            return;
+        };
+        let lang_changed = self.library.language != draft.language;
+        self.library.language = draft.language;
+        self.library.theme = draft.theme;
+        Theme::set_mode(self.library.theme);
+        if let Some(player) = self.embedded_player.as_ref() {
+            player.set_theme(self.library.theme);
+            if lang_changed {
+                player.set_language(self.library.language);
+            }
+        }
+        self.active_modal = None;
+        self.clear_tooltip(cx);
+        if lang_changed {
+            self.sync_fullscreen_meta();
+            if self.screen == Screen::Dashboard {
+                self.refresh_dashboard_stats(cx);
+            }
+        }
+        self.save_library_silent();
+        self.set_status_banner(t(self.library.language).toast_settings_saved, false, cx);
         cx.notify();
     }
 
@@ -2876,10 +2965,20 @@ impl AppView {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
-        if self.active_modal.as_ref().is_some_and(|m| matches!(m, ActiveModal::UpdateNotes))
+        if self
+            .active_modal
+            .as_ref()
+            .is_some_and(|m| matches!(m, ActiveModal::UpdateNotes | ActiveModal::Options))
             && self.update_downloading
         {
             return;
+        }
+        if matches!(self.active_modal, Some(ActiveModal::Options)) {
+            Theme::set_mode(self.library.theme);
+            if let Some(player) = self.embedded_player.as_ref() {
+                player.set_theme(self.library.theme);
+            }
+            self.options_draft = None;
         }
         self.active_modal = None;
         self.modal_folder_id = None;
@@ -2901,9 +3000,46 @@ impl AppView {
                 let _ = weak.update(cx, |this, cx| {
                     this.update_available = Some(release);
                     this.update_banner_dismissed = false;
+                    this.update_check_state = AppUpdateCheckState::UpdateAvailable;
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    pub fn check_app_update_manual(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading || self.update_check_state == AppUpdateCheckState::Checking {
+            return;
+        }
+        self.update_error = None;
+        self.update_check_state = AppUpdateCheckState::Checking;
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { check_for_update() })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(release)) => {
+                        this.update_available = Some(release);
+                        this.update_banner_dismissed = false;
+                        this.update_check_state = AppUpdateCheckState::UpdateAvailable;
+                    }
+                    Ok(None) => {
+                        this.update_available = None;
+                        this.update_check_state = AppUpdateCheckState::UpToDate;
+                    }
+                    Err(err) => {
+                        this.update_check_state = AppUpdateCheckState::Error(
+                            update_failed_label(this.lang(), &err.to_string()),
+                        );
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2951,7 +3087,7 @@ impl AppView {
                         match launch_silent_installer(&installer_path) {
                             Ok(()) => {
                                 // Flush library and close WebView2 cleanly before exiting so Inno Setup
-                                // can replace VYTP.exe immediately and auto-relaunch the new version.
+                                // can replace VVP.exe immediately and auto-relaunch the new version.
                                 this.persist_current_timestamp(false);
                                 let _ = flush_library(&this.library, true);
                                 this.unsaved_changes.set(false);
@@ -2964,24 +3100,14 @@ impl AppView {
                                     let _ = std::fs::remove_dir_all(parent);
                                 }
                                 this.update_downloading = false;
-                                this.update_error = Some(
-                                    tr(
-                                        lang,
-                                        "Update abgebrochen oder UAC-Freigabe verweigert.",
-                                        "Update cancelled or administrator approval declined.",
-                                    )
-                                    .to_string(),
-                                );
+                                this.update_error = Some(t(lang).updater_uac_cancelled.to_string());
                                 cx.notify();
                             }
                         }
                     }
                     Err(err) => {
                         this.update_downloading = false;
-                        this.update_error = Some(match lang {
-                            AppLanguage::De => format!("Update fehlgeschlagen: {}", err),
-                            AppLanguage::En => format!("Update failed: {}", err),
-                        });
+                        this.update_error = Some(update_failed_label(lang, &err.to_string()));
                         cx.notify();
                     }
                 }
@@ -3000,20 +3126,14 @@ impl AppView {
         };
 
         let lang = self.lang();
+        let s = t(lang);
         let primary = self.modal_input_primary.read(cx).text().trim().to_string();
         let secondary = self.modal_input_secondary.read(cx).text().trim().to_string();
 
         match modal {
             ActiveModal::CreatePlaylist => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Bitte gib einen Namen für die Playlist ein.",
-                            "Please enter a name for the playlist.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_playlist_name_required.into());
                     cx.notify();
                     return;
                 }
@@ -3033,11 +3153,7 @@ impl AppView {
                 self.active_modal = None;
                 self.modal_folder_id = None;
                 self.modal_error = None;
-                self.set_status_banner(
-                    tr(lang, "Neue Playlist erstellt.", "New playlist created."),
-                    false,
-                    cx,
-                );
+                self.set_status_banner(s.toast_playlist_created, false, cx);
                 self.save_library_silent();
                 cx.notify();
             }
@@ -3050,18 +3166,12 @@ impl AppView {
                 self.modal_folder_id = None;
                 self.modal_error = None;
                 self.delete_playlist(&playlist_id, cx);
-                let msg = match lang {
-                    AppLanguage::De => format!("Playlist \"{}\" gelöscht.", playlist_name),
-                    AppLanguage::En => format!("Playlist \"{}\" deleted.", playlist_name),
-                };
+                let msg = fmt1(s.toast_playlist_deleted_tpl, "{name}", &playlist_name);
                 self.set_status_banner(msg, false, cx);
             }
             ActiveModal::EditPlaylist { playlist_id } => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(lang, "Der Name darf nicht leer sein.", "The name cannot be empty.")
-                            .into(),
-                    );
+                    self.modal_error = Some(s.err_name_empty.into());
                     cx.notify();
                     return;
                 }
@@ -3086,10 +3196,7 @@ impl AppView {
             }
             ActiveModal::CreateFolder => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(lang, "Bitte gib einen Ordnernamen ein.", "Please enter a folder name.")
-                            .into(),
-                    );
+                    self.modal_error = Some(s.err_folder_name_required.into());
                     cx.notify();
                     return;
                 }
@@ -3099,14 +3206,7 @@ impl AppView {
                     .iter()
                     .any(|f| f.name.eq_ignore_ascii_case(&primary))
                 {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Ein Ordner mit diesem Namen existiert bereits.",
-                            "A folder with this name already exists.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_folder_exists.into());
                     cx.notify();
                     return;
                 }
@@ -3116,23 +3216,13 @@ impl AppView {
                 self.modal_folder_id = None;
                 self.modal_error = None;
                 self.save_library_silent();
-                let msg = match lang {
-                    AppLanguage::De => format!("Ordner „{}“ erstellt.", primary),
-                    AppLanguage::En => format!("Folder \"{}\" created.", primary),
-                };
+                let msg = fmt1(s.toast_folder_created_tpl, "{name}", &primary);
                 self.set_status_banner(msg, false, cx);
                 cx.notify();
             }
             ActiveModal::RenameFolder { folder_id } => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Der Ordnername darf nicht leer sein.",
-                            "The folder name cannot be empty.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_folder_name_empty.into());
                     cx.notify();
                     return;
                 }
@@ -3142,14 +3232,7 @@ impl AppView {
                     .iter()
                     .any(|f| f.id != folder_id && f.name.eq_ignore_ascii_case(&primary))
                 {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Ein Ordner mit diesem Namen existiert bereits.",
-                            "A folder with this name already exists.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_folder_exists.into());
                     cx.notify();
                     return;
                 }
@@ -3178,35 +3261,18 @@ impl AppView {
                 self.modal_folder_id = None;
                 self.modal_error = None;
                 self.save_library_silent();
-                let msg = match lang {
-                    AppLanguage::De => format!("Ordner „{}“ gelöscht.", folder_name),
-                    AppLanguage::En => format!("Folder \"{}\" deleted.", folder_name),
-                };
+                let msg = fmt1(s.toast_folder_deleted_tpl, "{name}", &folder_name);
                 self.set_status_banner(msg, false, cx);
                 cx.notify();
             }
             ActiveModal::ImportYoutubePlaylist => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Bitte füge eine YouTube-Playlist-URL oder ID ein.",
-                            "Please enter a YouTube playlist URL or ID.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_playlist_url_required.into());
                     cx.notify();
                     return;
                 }
                 let target_folder = self.modal_folder_id.clone();
-                self.busy_label = Some(
-                    tr(
-                        lang,
-                        "Lade Playlist von YouTube...",
-                        "Loading playlist from YouTube...",
-                    )
-                    .into(),
-                );
+                self.busy_label = Some(s.busy_loading_playlist.into());
                 self.modal_error = None;
                 cx.notify();
 
@@ -3243,14 +3309,11 @@ impl AppView {
                                 this.active_modal = None;
                                 this.modal_folder_id = None;
                                 this.modal_error = None;
-                                let msg = match this.lang() {
-                                    AppLanguage::De => {
-                                        format!("YouTube-Playlist mit {} Videos importiert!", count)
-                                    }
-                                    AppLanguage::En => {
-                                        format!("Imported YouTube playlist with {} videos!", count)
-                                    }
-                                };
+                                let msg = fmt1(
+                                    t(this.lang()).toast_youtube_imported_tpl,
+                                    "{count}",
+                                    &count.to_string(),
+                                );
                                 this.set_status_banner(msg, false, cx);
                                 this.save_library_silent();
                                 this.prefetch_all_playlist_covers(cx);
@@ -3266,25 +3329,11 @@ impl AppView {
             }
             ActiveModal::AddVideo { playlist_id } => {
                 if primary.is_empty() {
-                    self.modal_error = Some(
-                        tr(
-                            lang,
-                            "Bitte füge eine YouTube-Video-URL oder Video-ID ein.",
-                            "Please enter a YouTube video URL or video ID.",
-                        )
-                        .into(),
-                    );
+                    self.modal_error = Some(s.err_video_url_required.into());
                     cx.notify();
                     return;
                 }
-                self.busy_label = Some(
-                    tr(
-                        lang,
-                        "Lade Video-Metadaten von YouTube...",
-                        "Loading video metadata from YouTube...",
-                    )
-                    .into(),
-                );
+                self.busy_label = Some(s.busy_loading_video.into());
                 self.modal_error = None;
                 cx.notify();
 
@@ -3310,10 +3359,7 @@ impl AppView {
                                 }
                                 this.active_modal = None;
                                 this.modal_error = None;
-                                let msg = match this.lang() {
-                                    AppLanguage::De => format!("Video \"{}\" hinzugefügt.", title),
-                                    AppLanguage::En => format!("Added video \"{}\".", title),
-                                };
+                                let msg = fmt1(t(this.lang()).toast_video_added_tpl, "{title}", &title);
                                 this.set_status_banner(msg, false, cx);
                                 this.prefetch_selected_thumbnails(cx);
                             }
@@ -3332,22 +3378,14 @@ impl AppView {
                 self.active_modal = None;
                 self.modal_error = None;
                 self.save_library_silent();
-                self.set_status_banner(
-                    tr(lang, "Name gespeichert.", "Display name saved."),
-                    false,
-                    cx,
-                );
+                self.set_status_banner(s.toast_name_saved, false, cx);
                 cx.notify();
             }
             ActiveModal::ConfirmClearHistory => {
                 self.active_modal = None;
                 self.modal_error = None;
                 self.dashboard_stats.recent_history.clear();
-                self.set_status_banner(
-                    tr(lang, "Verlauf geleert.", "Watch history cleared."),
-                    false,
-                    cx,
-                );
+                self.set_status_banner(s.toast_history_cleared, false, cx);
                 cx.notify();
                 cx.spawn(async move |weak, cx| {
                     cx.background_executor()
@@ -3361,6 +3399,9 @@ impl AppView {
             }
             ActiveModal::UpdateNotes => {
                 self.start_update_install(cx);
+            }
+            ActiveModal::Options => {
+                self.save_options_modal(cx);
             }
         }
     }
@@ -3383,14 +3424,7 @@ impl AppView {
         };
 
         let target_id = playlist_id.to_string();
-        self.busy_label = Some(
-            tr(
-                self.lang(),
-                "Synchronisiere Playlist mit YouTube...",
-                "Syncing playlist with YouTube...",
-            )
-            .into(),
-        );
+        self.busy_label = Some(t(self.lang()).busy_syncing_playlist.into());
         self.clear_status_banner(cx);
         cx.notify();
 
@@ -3415,16 +3449,11 @@ impl AppView {
                             pl.merge_synced_videos(imported.videos);
                             this.save_library_silent();
                         }
-                        let msg = match this.lang() {
-                            AppLanguage::De => format!(
-                                "Synchronisiert ({} Videos). Geschaut-Status wurde beibehalten.",
-                                count
-                            ),
-                            AppLanguage::En => format!(
-                                "Synced ({} videos). Watched status preserved.",
-                                count
-                            ),
-                        };
+                        let msg = fmt1(
+                            t(this.lang()).toast_synced_tpl,
+                            "{count}",
+                            &count.to_string(),
+                        );
                         this.set_status_banner(msg, false, cx);
                         this.prune_unused_thumbnails(cx);
                         this.prefetch_selected_thumbnails(cx);
@@ -3684,7 +3713,7 @@ impl Render for AppView {
                     })
                 } else {
                     Some(TitlebarCenter::Collection {
-                        title: tr(lang, "Alle Playlisten", "All Playlists").to_string(),
+                        title: t(lang).sidebar_all_playlists.to_string(),
                         count: self.library.playlists.len(),
                         is_folder: false,
                     })
@@ -3766,6 +3795,13 @@ impl Render for AppView {
                 }),
             )
             .on_key_down(cx.listener(|this, evt: &KeyDownEvent, _window, cx| {
+                if matches!(this.active_modal, Some(ActiveModal::Options))
+                    && evt.keystroke.key.as_str() == "escape"
+                {
+                    this.close_modal(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.screen != Screen::Player || this.active_modal.is_some() {
                     return;
                 }
@@ -3810,7 +3846,7 @@ impl Render for AppView {
             .child(render_custom_titlebar(
                 is_maximized,
                 self.screen == Screen::Player && self.playback.is_some(),
-                lang,
+                self.screen != Screen::Player,
                 titlebar_center,
                 cx,
             ))
@@ -3833,6 +3869,45 @@ impl Render for AppView {
                         }
                         Screen::Player => render_player_view(self, cx).into_any_element(),
                     })
+                    .when(
+                        self.screen != Screen::Player
+                            && self.active_modal.is_none()
+                            && self.active_tooltip == Some(AppTooltipTarget::Options),
+                        |d| {
+                            let s = t(lang);
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(6.0))
+                                    .right(px(148.0))
+                                    .px(px(11.0))
+                                    .py(px(7.0))
+                                    .rounded(px(9.0))
+                                    .bg(Theme::bg_surface_elevated())
+                                    .border_1()
+                                    .border_color(Theme::border_strong())
+                                    .shadow_lg()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Theme::text_primary())
+                                            .whitespace_nowrap()
+                                            .child(s.titlebar_options_tooltip_title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(Theme::text_secondary())
+                                            .whitespace_nowrap()
+                                            .child(s.titlebar_options_tooltip_sub),
+                                    ),
+                            )
+                        },
+                    )
                     .when_some(update_banner, |d, banner| d.child(banner))
                     .when_some(toast_overlay, |d, toast| d.child(toast))
                     .when_some(modal, |d, m| d.child(m)),
@@ -3847,21 +3922,14 @@ fn render_update_banner(
     lang: AppLanguage,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
+    let s = t(lang);
     let preview = release_notes_preview(&info.release_notes, lang);
     let size_label = format_bytes_mb(info.installer_size);
-    let version_text = match lang {
-        AppLanguage::De => format!("Update v{} verfügbar", info.version),
-        AppLanguage::En => format!("Update v{} available", info.version),
-    };
+    let version_text = update_available_label(lang, &info.version);
     let sub_text = if let Some(err) = error {
         err.to_string()
     } else if downloading {
-        tr(
-            lang,
-            "Lade Installer herunter und prüfe Integrität...",
-            "Downloading installer and verifying integrity...",
-        )
-        .to_string()
+        s.updater_downloading_short.to_string()
     } else if let Some(line) = preview {
         if size_label.is_empty() {
             line
@@ -3869,17 +3937,9 @@ fn render_update_banner(
             format!("{} • {}", line, size_label)
         }
     } else if !size_label.is_empty() {
-        match lang {
-            AppLanguage::De => format!("Bereit zur automatischen Installation ({})", size_label),
-            AppLanguage::En => format!("Ready for automatic installation ({})", size_label),
-        }
+        update_ready_size_label(lang, &size_label)
     } else {
-        tr(
-            lang,
-            "Bereit zur automatischen Installation",
-            "Ready for automatic installation",
-        )
-        .to_string()
+        s.updater_ready.to_string()
     };
 
     div()
@@ -4010,11 +4070,11 @@ fn render_update_banner(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(gpui::white())
-                                .child(icon("icons/download.svg", 12.0, gpui::white().into()))
+                                .child(icon("icons/download.svg", 12.0, gpui::white()))
                                 .child(if downloading {
-                                    tr(lang, "Lade...", "Downloading...")
+                                    s.common_downloading
                                 } else {
-                                    tr(lang, "Aktualisieren", "Update")
+                                    s.common_update
                                 }),
                         )
                         .when(!downloading, |d| {
@@ -4050,7 +4110,7 @@ enum TitlebarCenter {
 fn render_custom_titlebar(
     is_maximized: bool,
     show_reload: bool,
-    lang: AppLanguage,
+    show_options: bool,
     titlebar_center: Option<TitlebarCenter>,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
@@ -4068,7 +4128,7 @@ fn render_custom_titlebar(
         .items_center()
         .justify_between()
         // Centered Title + optional Counter Pill inside Custom Titlebar (Dashboard, All Playlists, Folder, or Playlist)
-        // Symmetrical 200px horizontal inset keeps it dead-center while never overlapping DE/EN + Min/Max/Close controls
+        // Symmetrical 200px horizontal inset keeps it dead-center while never overlapping Options/Reload + Min/Max/Close controls
         // and without overriding the WindowControlArea::Drag bounds of the flex_1 drag region below.
         .when_some(titlebar_center, |d, center| {
             let content = match center {
@@ -4176,7 +4236,7 @@ fn render_custom_titlebar(
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Theme::text_secondary())
-                        .child("Val's YouTube Player"),
+                        .child("Val's Video Player"),
                 )
                 .child(
                     div()
@@ -4193,85 +4253,84 @@ fn render_custom_titlebar(
                         .child(format!("v{}", CURRENT_VERSION)),
                 ),
         )
-        // Right Titlebar Actions: Optional Video Reload + DE/EN Language Toggle + vertical divider spacer (left of Minimize)
-        .child(
-            div()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .when(show_reload, |d| {
-                    d.child(
-                        div()
-                            .id("titlebar-reload-btn")
-                            .group("grp-tb-reload")
-                            .mt(px(1.0))
-                            .size(px(28.0))
-                            .rounded(px(6.0))
-                            .hover(|s| s.bg(Theme::bg_surface_hover()))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_hover(cx.listener(|this, hovered, _, cx| {
-                                this.set_tooltip_hover(AppTooltipTarget::Reload, *hovered, cx);
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.clear_tooltip(cx);
-                                this.reload_player();
-                            }))
-                            .child(
-                                icon("icons/refresh.svg", 14.0, Theme::text_secondary())
-                                    .group_hover("grp-tb-reload", |s| {
-                                        s.text_color(Theme::text_primary())
-                                    }),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .id("titlebar-lang-btn")
-                        .group("grp-tb-lang")
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .bg(Theme::bg_surface_elevated())
-                        .border_1()
-                        .border_color(Theme::border_subtle())
-                        .hover(|s| {
-                            s.bg(Theme::bg_surface_hover())
-                                .border_color(Theme::primary_indigo_border())
-                        })
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_language(cx);
-                        }))
-                        .child(
+        // Right Titlebar Actions: Video Reload (Player only) OR Options Gear Icon (hidden in Player) + vertical divider spacer
+        .when(show_reload || show_options, |tb| {
+            tb.child(
+                div()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(show_reload, |d| {
+                        d.child(
                             div()
-                                .text_size(px(10.5))
-                                .line_height(gpui::relative(1.0))
-                                .pb(px(0.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(Theme::text_secondary())
-                                .group_hover("grp-tb-lang", |s| {
-                                    s.text_color(Theme::primary_indigo_hover())
-                                })
-                                .child(lang.code()),
-                        ),
-                )
-                .child(
-                    div()
-                        .ml(px(2.0))
-                        .mr(px(6.0))
-                        .w(px(1.0))
-                        .h(px(16.0))
-                        .rounded(px(999.0))
-                        .bg(Theme::border_strong()),
-                ),
-        )
+                                .id("titlebar-reload-btn")
+                                .group("grp-tb-reload")
+                                .mt(px(1.0))
+                                .size(px(28.0))
+                                .rounded(px(6.0))
+                                .hover(|s| s.bg(Theme::bg_surface_hover()))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_hover(cx.listener(|this, hovered, _, cx| {
+                                    this.set_tooltip_hover(AppTooltipTarget::Reload, *hovered, cx);
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clear_tooltip(cx);
+                                    this.reload_player();
+                                }))
+                                .child(
+                                    icon("icons/refresh.svg", 14.0, Theme::text_secondary())
+                                        .group_hover("grp-tb-reload", |s| {
+                                            s.text_color(Theme::text_primary())
+                                        }),
+                                ),
+                        )
+                    })
+                    .when(show_options, |d| {
+                        d.child(
+                            div()
+                                .id("titlebar-options-btn")
+                                .group("grp-tb-options")
+                                .mt(px(1.0))
+                                .size(px(28.0))
+                                .rounded(px(6.0))
+                                .hover(|s| s.bg(Theme::bg_surface_hover()))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_hover(cx.listener(|this, hovered, _, cx| {
+                                    this.set_tooltip_hover(
+                                        AppTooltipTarget::Options,
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_options_modal(cx);
+                                }))
+                                .child(
+                                    icon("icons/settings.svg", 15.0, Theme::text_secondary())
+                                        .group_hover("grp-tb-options", |s| {
+                                            s.text_color(Theme::primary_indigo_hover())
+                                        }),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .ml(px(2.0))
+                            .mr(px(6.0))
+                            .w(px(1.0))
+                            .h(px(16.0))
+                            .rounded(px(999.0))
+                            .bg(Theme::border_strong()),
+                    ),
+            )
+        })
         // Native Windows Window Control Buttons (Min / Max-Restore / Close)
         .child(
             div()
@@ -4367,10 +4426,11 @@ fn render_toast_overlay(
         } else {
             Theme::watched_border()
         };
+        let s = t(lang);
         let heading = if is_err {
-            tr(lang, "Fehler", "Error")
+            s.common_error
         } else {
-            tr(lang, "Hinweis", "Notice")
+            s.common_notice
         };
         let icon_path = if is_err {
             "icons/x.svg"
@@ -4386,7 +4446,7 @@ fn render_toast_overlay(
                 .pr(px(12.0))
                 .py(px(9.0))
                 .rounded(px(999.0))
-                .bg(gpui::rgba(0x161824f5))
+                .bg(Theme::bg_floating())
                 .border_1()
                 .border_color(border_col)
                 .shadow_lg()
@@ -4458,7 +4518,7 @@ fn render_toast_overlay(
                 .pr(px(16.0))
                 .py(px(9.0))
                 .rounded(px(999.0))
-                .bg(gpui::rgba(0x161824f5))
+                .bg(Theme::bg_floating())
                 .border_1()
                 .border_color(Theme::info())
                 .shadow_lg()
@@ -4490,7 +4550,7 @@ fn render_toast_overlay(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(Theme::info())
-                                .child(tr(lang, "Bitte warten", "Please wait")),
+                                .child(t(lang).common_please_wait),
                         )
                         .child(
                             div()

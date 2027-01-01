@@ -1,15 +1,15 @@
 use crate::models::{VideoItem, format_duration, parse_duration_seconds};
 use crate::storage::{
-    cached_thumbnail_if_exists, detect_image_extension, invalidate_cached_thumbnail,
-    is_valid_image_bytes, register_cached_thumbnail, safe_thumbnail_key, thumbnail_cache_dir,
-    thumbnail_path_with_ext,
+    cached_thumbnail_if_exists, detect_image_extension, detect_image_extension_header,
+    invalidate_cached_thumbnail, register_cached_thumbnail, safe_thumbnail_key,
+    thumbnail_cache_dir, thumbnail_path_with_ext,
 };
 use anyhow::{Context, Result, anyhow};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -17,10 +17,30 @@ use std::time::Duration;
 use url::Url;
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+const INNERTUBE_CLIENT_VERSION: &str = "2.20261201.00.00";
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_EMBED_HTML_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PLAYLIST_HTML_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_INNERTUBE_JSON_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_JSON_WALK_DEPTH: usize = 64;
+
+/// Shared Innertube `context` payload reused across single-video and playlist API requests.
+fn innertube_client_context() -> Value {
+    json!({
+        "client": {
+            "clientName": "WEB",
+            "clientVersion": INNERTUBE_CLIENT_VERSION,
+            "hl": "de",
+            "gl": "DE"
+        }
+    })
+}
+
+/// Parses a bounded JSON response body to protect against unexpectedly large HTTP payloads.
+fn read_bounded_json(resp: reqwest::blocking::Response, max_bytes: u64) -> Option<Value> {
+    let bytes = read_bounded_bytes(resp, max_bytes)?;
+    serde_json::from_slice(&bytes).ok()
+}
 
 static SHARED_API_CLIENT: OnceLock<Client> = OnceLock::new();
 static SHARED_THUMB_CLIENT: OnceLock<Client> = OnceLock::new();
@@ -134,7 +154,7 @@ pub fn extract_video_id(input: &str) -> Option<String> {
         }
     }
 
-    if host.contains("youtube.com") || host.contains("youtube-nocookie.com") {
+    if is_youtube_host(&host) {
         for (key, value) in parsed.query_pairs() {
             if key == "v" && is_valid_video_id(&value) {
                 return Some(value.into_owned());
@@ -150,6 +170,13 @@ pub fn extract_video_id(input: &str) -> Option<String> {
     }
 
     None
+}
+
+fn is_youtube_host(host: &str) -> bool {
+    host == "youtube.com"
+        || host.ends_with(".youtube.com")
+        || host == "youtube-nocookie.com"
+        || host.ends_with(".youtube-nocookie.com")
 }
 
 fn is_valid_video_id(s: &str) -> bool {
@@ -174,7 +201,7 @@ pub fn fetch_single_video(input: &str) -> Result<VideoItem> {
 
     let (mut title, mut channel) = match client.get(&oembed_url).send() {
         Ok(resp) if resp.status().is_success() => {
-            let json: Value = resp.json().unwrap_or(Value::Null);
+            let json = read_bounded_json(resp, 256 * 1024).unwrap_or(Value::Null);
             let t = json
                 .get("title")
                 .and_then(|v| v.as_str())
@@ -196,14 +223,7 @@ pub fn fetch_single_video(input: &str) -> Result<VideoItem> {
     let mut duration_seconds: Option<u64> = None;
     let mut is_live = false;
     let player_payload = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB",
-                "clientVersion": "2.20261201.00.00",
-                "hl": "de",
-                "gl": "DE"
-            }
-        },
+        "context": innertube_client_context(),
         "videoId": video_id
     });
 
@@ -214,7 +234,7 @@ pub fn fetch_single_video(input: &str) -> Result<VideoItem> {
         .json(&player_payload)
         .send()
         && resp.status().is_success()
-        && let Ok(data) = resp.json::<Value>()
+        && let Some(data) = read_bounded_json(resp, MAX_INNERTUBE_JSON_BYTES)
         && let Some(details) = data.get("videoDetails")
     {
         if title.is_empty()
@@ -302,14 +322,7 @@ fn fetch_playlist_via_innertube(
     };
 
     let initial_body = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB",
-                "clientVersion": "2.20261201.00.00",
-                "hl": "de",
-                "gl": "DE"
-            }
-        },
+        "context": innertube_client_context(),
         "browseId": browse_id
     });
 
@@ -319,7 +332,7 @@ fn fetch_playlist_via_innertube(
         .header("Origin", "https://www.youtube.com")
         .header("Referer", source_url)
         .header("X-YouTube-Client-Name", "1")
-        .header("X-YouTube-Client-Version", "2.20261201.00.00")
+        .header("X-YouTube-Client-Version", INNERTUBE_CLIENT_VERSION)
         .json(&initial_body)
         .send()
         .context("Netzwerkfehler beim Abrufen der YouTube-Playlist")?;
@@ -331,9 +344,8 @@ fn fetch_playlist_via_innertube(
         ));
     }
 
-    let root: Value = resp
-        .json()
-        .context("Antwort von YouTube konnte nicht als JSON gelesen werden")?;
+    let root = read_bounded_json(resp, MAX_INNERTUBE_JSON_BYTES)
+        .ok_or_else(|| anyhow!("Antwort von YouTube konnte nicht als JSON gelesen werden"))?;
 
     let title = extract_playlist_title(&root)
         .unwrap_or_else(|| format!("YouTube Playlist ({})", playlist_id));
@@ -350,14 +362,7 @@ fn fetch_playlist_via_innertube(
     {
         pages += 1;
         let cont_body = json!({
-            "context": {
-                "client": {
-                    "clientName": "WEB",
-                    "clientVersion": "2.20261201.00.00",
-                    "hl": "de",
-                    "gl": "DE"
-                }
-            },
+            "context": innertube_client_context(),
             "continuation": token
         });
 
@@ -366,7 +371,7 @@ fn fetch_playlist_via_innertube(
             .header("Content-Type", "application/json")
             .header("Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", "1")
-            .header("X-YouTube-Client-Version", "2.20261201.00.00")
+            .header("X-YouTube-Client-Version", INNERTUBE_CLIENT_VERSION)
             .json(&cont_body)
             .send()
         else {
@@ -377,7 +382,7 @@ fn fetch_playlist_via_innertube(
             break;
         }
 
-        let Ok(next_json) = next_resp.json::<Value>() else {
+        let Some(next_json) = read_bounded_json(next_resp, MAX_INNERTUBE_JSON_BYTES) else {
             break;
         };
 
@@ -600,6 +605,7 @@ fn extract_playlist_cover_url(root: &Value, first_video_id: Option<&str>) -> Opt
         "/header/playlistHeaderRenderer/playlistHeaderBanner/heroPlaylistThumbnailRenderer/thumbnail/thumbnails",
         "/microformat/microformatDataRenderer/thumbnail/thumbnails",
     ];
+    let first_vid_marker = first_video_id.map(|vid| format!("/vi/{}/", vid));
 
     for ptr in candidate_arrays {
         if let Some(arr) = root.pointer(ptr).and_then(|v| v.as_array())
@@ -619,8 +625,8 @@ fn extract_playlist_cover_url(root: &Value, first_video_id: Option<&str>) -> Opt
         {
             // If YouTube's banner is simply the first video's regular thumbnail, skip storing a
             // duplicate cover URL so we reuse the first video's already-cached thumbnail directly.
-            if let Some(vid) = first_video_id
-                && best_url.contains(&format!("/vi/{}/", vid))
+            if let Some(marker) = first_vid_marker.as_deref()
+                && best_url.contains(marker)
             {
                 return None;
             }
@@ -898,12 +904,19 @@ fn parse_playlist_video_renderer(r: &Value) -> Option<VideoItem> {
     ))
 }
 
+/// Validates an already-cached image on disk by reading only its 12-byte magic header and file
+/// length (zero heap allocation, self-healing if a file was truncated or corrupted).
 fn load_valid_cached_image(cache_key: &str) -> Option<PathBuf> {
     let existing = cached_thumbnail_if_exists(cache_key)?;
-    if let Ok(bytes) = fs::read(&existing)
-        && is_valid_image_bytes(&bytes)
+    if let Ok(mut file) = File::open(&existing)
+        && let Ok(meta) = file.metadata()
     {
-        return Some(existing);
+        let mut header = [0u8; 12];
+        if let Ok(n) = file.read(&mut header)
+            && detect_image_extension_header(&header[..n], meta.len()).is_some()
+        {
+            return Some(existing);
+        }
     }
     // Self-heal corrupted cached file
     let _ = fs::remove_file(&existing);
@@ -1055,7 +1068,7 @@ pub fn ensure_channel_avatar_cached(video_id: &str, cache_key: &str) -> Option<P
     let url = format!("https://www.youtube.com/embed/{}", video_id);
     let resp = shared_api_client()
         .get(&url)
-        .header("Referer", "https://vytp.example/")
+        .header("Referer", "https://vvp.example/")
         .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
         .header("Cookie", "CONSENT=YES+cb; SOCS=CAI")
         .send()
@@ -1097,6 +1110,10 @@ mod tests {
         );
         assert_eq!(extract_video_id("not-valid"), None);
         assert_eq!(extract_video_id("https://example.com/watch?v=123"), None);
+        assert_eq!(
+            extract_video_id("https://evil-youtube.com/watch?v=dQw4w9WgXcQ"),
+            None
+        );
     }
 
     #[test]

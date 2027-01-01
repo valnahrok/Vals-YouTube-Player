@@ -39,7 +39,8 @@ fn apply_native_window_icon(window: &Window) {
 
     unsafe {
         if let Ok(hinstance) = GetModuleHandleW(PCWSTR::null()) {
-            let res_id = PCWSTR(1usize as *const u16);
+            // Win32 MAKEINTRESOURCEW(1): integer resource ID 1 embedded by app.rc (must stay exact address 1).
+            let res_id = PCWSTR(std::ptr::without_provenance(1));
             if let Ok(big) = LoadImageW(
                 Some(hinstance.into()),
                 res_id,
@@ -193,7 +194,7 @@ fn main() {
                 display_id,
                 window_min_size: Some(size(px(520.0), px(340.0))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Val's YouTube Player".into()),
+                    title: Some("Val's Video Player".into()),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),

@@ -4,14 +4,14 @@
       nav_features: "Features",
       nav_dashboard: "Dashboard",
       nav_shortcuts: "Shortcuts",
-      nav_why: "Why VYTP?",
+      nav_why: "Why Val's Video Player?",
       nav_download: "Download",
       badge_vibecoded: "100% Vibecoded",
       badge_platform: "Windows 10/11 (x64) • Free & Local",
       hero_title:
         'Your YouTube Playlists.<br /><span class="text-gradient">Clean, Fast, Distraction-Free.</span>',
       hero_subtitle:
-        "Val's YouTube Player (VYTP) turns your YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a sleek Windows desktop library — complete with folders, personal watch stats, and zero browser clutter.",
+        "Val's Video Player — a player for YouTube. Turns your YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a sleek Windows desktop library — complete with folders, personal watch stats, and zero browser clutter.",
       cta_download: "Download for Windows",
       cta_github: "View on GitHub",
       cta_kofi: "Support on Ko-fi",
@@ -75,7 +75,7 @@
       key_m: "Mute / Unmute audio",
       key_f: "Toggle fullscreen",
       key_esc: "Exit fullscreen / close active dialog",
-      why_eyebrow: "WHY VYTP?",
+      why_eyebrow: "WHY VAL'S VIDEO PLAYER?",
       why_title: "Made for Everyday Watching. 100% Vibecoded.",
       why_desc:
         "Built from scratch as a 100% AI-assisted vibecoding project to replace cluttered browser tabs with a calm, fast, and genuinely enjoyable desktop player.",
@@ -89,11 +89,12 @@
       why_4_d: "Your playlists & stats stay on your PC",
       why_5_t: "Auto-Updates",
       why_5_d: "One click keeps the app up to date",
-      why_6_t: "English & German",
-      why_6_d: "Switch languages right in the titlebar",
+      why_6_t: "Languages & Themes",
+      why_6_d: "Switch languages & 3 themes in Options",
       final_title: "Ready to declutter your YouTube playlists?",
       final_desc:
         "This started as a personal project, and turned out so clean that everyone is welcome to try it. Free, private, and built for Windows 10/11.",
+      footer_brand: "Val's Video Player — A Player for YouTube",
       footer_love: "Developed with ❤️ by Valnahrok",
       footer_releases: "Releases",
     },
@@ -101,14 +102,14 @@
       nav_features: "Features",
       nav_dashboard: "Dashboard",
       nav_shortcuts: "Shortcuts",
-      nav_why: "Warum VYTP?",
+      nav_why: "Warum Val's Video Player?",
       nav_download: "Download",
       badge_vibecoded: "100% Vibecoded",
       badge_platform: "Windows 10/11 (x64) • Kostenlos & Lokal",
       hero_title:
         'Deine YouTube-Playlisten.<br /><span class="text-gradient">Schnell, aufgeräumt, ohne Ablenkung.</span>',
       hero_subtitle:
-        "Val's YouTube Player (VYTP) verwandelt deine YouTube-Playlisten, eigene Video-Sammlungen, Musik-Mixes und 24/7 Live-Streams in eine aufgeräumte Windows-App — mit Ordnern, persönlichen Statistiken und ganz ohne Browser-Chaos.",
+        "Val's Video Player – ein Player für YouTube. Verwandelt deine YouTube-Playlisten, eigene Video-Sammlungen, Musik-Mixes und 24/7 Live-Streams in eine aufgeräumte Windows-App — mit Ordnern, persönlichen Statistiken und ganz ohne Browser-Chaos.",
       cta_download: "Für Windows herunterladen",
       cta_github: "Auf GitHub ansehen",
       cta_kofi: "Auf Ko-fi unterstützen",
@@ -172,7 +173,7 @@
       key_m: "Ton stumm / an",
       key_f: "Vollbild umschalten",
       key_esc: "Vollbild beenden / Dialog schließen",
-      why_eyebrow: "WARUM VYTP?",
+      why_eyebrow: "WARUM VAL'S VIDEO PLAYER?",
       why_title: "Gemacht für den Alltag. 100% Vibecoded.",
       why_desc:
         "Entstanden zu 100 % durch KI-gestütztes Vibecoding, um chaotische Browser-Tabs durch einen ruhigen, schnellen und angenehmen Desktop-Player zu ersetzen.",
@@ -186,11 +187,12 @@
       why_4_d: "Playlisten & Statistiken bleiben auf deinem PC",
       why_5_t: "Auto-Updates",
       why_5_d: "Ein Klick hält die App immer aktuell",
-      why_6_t: "Deutsch & Englisch",
-      why_6_d: "Sprache direkt in der Titelleiste wechseln",
+      why_6_t: "Sprachen & Themes",
+      why_6_d: "Sprache & 3 Themes direkt in den Optionen",
       final_title: "Bereit für aufgeräumte YouTube-Playlisten?",
       final_desc:
         "Ursprünglich nur als eigenes Projekt gestartet – aber so rund geworden, dass jeder es ausprobieren kann. Kostenlos, privat und gemacht für Windows 10/11.",
+      footer_brand: "Val's Video Player – Ein Player für YouTube",
       footer_love: "Entwickelt mit ❤️ von Valnahrok",
       footer_releases: "Releases",
     },
@@ -245,6 +247,10 @@
   function applyLanguage(lang) {
     currentLang = lang;
     document.documentElement.lang = lang;
+    document.title =
+      lang === "de"
+        ? "Val's Video Player – Ein Player für YouTube"
+        : "Val's Video Player — A Player for YouTube";
     if (langBtn) langBtn.textContent = lang.toUpperCase();
 
     const dict = TRANSLATIONS[lang];
@@ -301,7 +307,7 @@
     });
   });
 
-  // Live GitHub Latest Release metadata (cleanly falls back to v1.1.2 if offline/rate-limited)
+  // Live GitHub Latest Release metadata (cleanly falls back to v1.2.0 if offline/rate-limited)
   async function hydrateLatestRelease() {
     try {
       const res = await fetch("https://api.github.com/repos/valnahrok/Vals-YouTube-Player/releases/latest", {

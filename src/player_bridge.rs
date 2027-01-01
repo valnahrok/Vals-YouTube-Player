@@ -1,4 +1,4 @@
-use crate::models::AppLanguage;
+use crate::models::{AppLanguage, ThemeMode};
 use anyhow::{Context, Result, anyhow};
 use gpui::{Bounds, Pixels, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -45,8 +45,18 @@ fn is_system_shutting_down() -> bool {
         || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
-const PLAYER_VIRTUAL_HOST: &str = "vytp.example";
-const PLAYER_HOST_URL: &str = "https://vytp.example/index.html";
+const PLAYER_VIRTUAL_HOST: &str = "vvp.example";
+const PLAYER_HOST_URL: &str = "https://vvp.example/index.html";
+
+pub struct FullscreenMetaUpdate<'a> {
+    pub title: &'a str,
+    pub channel: &'a str,
+    pub position_label: &'a str,
+    pub avatar_path: Option<&'a Path>,
+    pub has_prev: bool,
+    pub has_next: bool,
+    pub is_live: bool,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -170,6 +180,7 @@ struct WebViewInner {
     muted: bool,
     preferred_quality: String,
     language: AppLanguage,
+    theme: ThemeMode,
     app_fullscreen: bool,
     fullscreen_meta: Option<FullscreenMetaState>,
     last_seek_preview_sig: String,
@@ -255,10 +266,8 @@ impl WebViewInner {
                     self.last_rect = Some((x, y, w, h));
                 }
             }
-            if !self.visible {
-                if unsafe { controller.SetIsVisible(true) }.is_ok() {
-                    self.visible = true;
-                }
+            if !self.visible && unsafe { controller.SetIsVisible(true) }.is_ok() {
+                self.visible = true;
             }
         } else if self.visible
             && let Some(controller) = self.controller.as_ref()
@@ -279,6 +288,7 @@ impl WebViewInner {
     fn send_current_video_if_ready(&self) {
         if self.page_ready {
             self.send_language_if_ready();
+            self.send_theme_if_ready();
             self.send_volume_if_ready();
             self.send_preferences_if_ready();
             if let Some(vid) = self.current_video_id.as_ref() {
@@ -297,6 +307,16 @@ impl WebViewInner {
             let script = format!(
                 "window.valPlayer && window.valPlayer.setLanguage('{}');",
                 self.language.js_code()
+            );
+            self.execute_script(&script);
+        }
+    }
+
+    fn send_theme_if_ready(&self) {
+        if self.page_ready {
+            let script = format!(
+                "window.valPlayer && window.valPlayer.setTheme('{}');",
+                self.theme.js_code()
             );
             self.execute_script(&script);
         }
@@ -348,6 +368,7 @@ impl EmbeddedPlayer {
         initial_muted: bool,
         preferred_quality: &str,
         initial_language: AppLanguage,
+        initial_theme: ThemeMode,
     ) -> Result<Self> {
         let handle = HasWindowHandle::window_handle(window)
             .map_err(|e| anyhow!("Konnte Window-Handle nicht abrufen: {}", e))?;
@@ -357,7 +378,7 @@ impl EmbeddedPlayer {
             _ => return Err(anyhow!("Nur Windows Win32-Fenster werden unterstützt")),
         };
 
-        let user_data_dir = std::env::temp_dir().join(format!("VYTP-WebView2-{}", std::process::id()));
+        let user_data_dir = std::env::temp_dir().join(format!("VVP-WebView2-{}", std::process::id()));
         let host_dir = user_data_dir.join("host");
         fs::create_dir_all(&host_dir).context("Konnte Player-Host-Verzeichnis nicht erstellen")?;
         fs::write(host_dir.join("index.html"), PLAYER_HTML.as_bytes())
@@ -390,6 +411,7 @@ impl EmbeddedPlayer {
             muted: initial_muted,
             preferred_quality: pref_q.clone(),
             language: initial_language,
+            theme: initial_theme,
             app_fullscreen: false,
             fullscreen_meta: None,
             last_seek_preview_sig: String::new(),
@@ -528,7 +550,7 @@ impl EmbeddedPlayer {
                                 .AddScriptToExecuteOnDocumentCreated(&frame_js, &script_handler)
                         };
 
-                        // Map our ephemeral player folder to an HTTPS virtual hostname (https://vytp.example)
+                        // Map our ephemeral player folder to an HTTPS virtual hostname (https://vvp.example)
                         // so YouTube receives a valid HTTPS Referer/origin (preventing Error 150/153 on videos
                         // that reject HTTP or .local origins).
                         if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
@@ -710,6 +732,12 @@ impl EmbeddedPlayer {
         state.send_language_if_ready();
     }
 
+    pub fn set_theme(&self, theme: ThemeMode) {
+        let mut state = self.inner.borrow_mut();
+        state.theme = theme;
+        state.send_theme_if_ready();
+    }
+
     pub fn set_volume(&self, volume: u8, muted: bool) {
         let mut state = self.inner.borrow_mut();
         state.volume = volume.min(100);
@@ -752,18 +780,9 @@ impl EmbeddedPlayer {
         state.execute_script(&script);
     }
 
-    pub fn sync_webview_fullscreen_meta(
-        &self,
-        title: &str,
-        channel: &str,
-        position_label: &str,
-        avatar_path: Option<&Path>,
-        has_prev: bool,
-        has_next: bool,
-        is_live: bool,
-    ) {
+    pub fn sync_webview_fullscreen_meta(&self, meta: FullscreenMetaUpdate<'_>) {
         let mut state = self.inner.borrow_mut();
-        let avatar_url = match avatar_path {
+        let avatar_url = match meta.avatar_path {
             Some(path) if path.exists() => {
                 if state.last_avatar_src.as_deref() != Some(path) {
                     let dest = state.host_dir.join("avatar.img");
@@ -785,19 +804,20 @@ impl EmbeddedPlayer {
         };
 
         state.fullscreen_meta = Some(FullscreenMetaState {
-            title: title.to_string(),
-            channel: channel.to_string(),
-            position_label: position_label.to_string(),
+            title: meta.title.to_string(),
+            channel: meta.channel.to_string(),
+            position_label: meta.position_label.to_string(),
             avatar_url: avatar_url.clone(),
-            has_prev,
-            has_next,
-            is_live,
+            has_prev: meta.has_prev,
+            has_next: meta.has_next,
+            is_live: meta.is_live,
         });
 
         if state.page_ready {
-            let title_j = serde_json::to_string(title).unwrap_or_else(|_| "\"\"".into());
-            let chan_j = serde_json::to_string(channel).unwrap_or_else(|_| "\"\"".into());
-            let pos_j = serde_json::to_string(position_label).unwrap_or_else(|_| "\"\"".into());
+            let title_j = serde_json::to_string(meta.title).unwrap_or_else(|_| "\"\"".into());
+            let chan_j = serde_json::to_string(meta.channel).unwrap_or_else(|_| "\"\"".into());
+            let pos_j =
+                serde_json::to_string(meta.position_label).unwrap_or_else(|_| "\"\"".into());
             let avatar_j = serde_json::to_string(&avatar_url).unwrap_or_else(|_| "\"\"".into());
             let script = format!(
                 "window.valPlayer && window.valPlayer.syncFullscreenMeta({}, {}, {}, {}, {}, {}, {});",
@@ -805,9 +825,9 @@ impl EmbeddedPlayer {
                 chan_j,
                 pos_j,
                 avatar_j,
-                if has_prev { "true" } else { "false" },
-                if has_next { "true" } else { "false" },
-                if is_live { "true" } else { "false" }
+                if meta.has_prev { "true" } else { "false" },
+                if meta.has_next { "true" } else { "false" },
+                if meta.is_live { "true" } else { "false" }
             );
             state.execute_script(&script);
         }
@@ -917,15 +937,121 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <title>Val's YouTube Player</title>
+  <title>Val's Video Player</title>
   <style>
+    :root {
+      --pill-bg: rgba(22, 24, 36, 0.94);
+      --pill-border: rgba(109, 94, 252, 0.46);
+      --pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+      --dock-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
+      --popup-bg: #1b1d29;
+      --popup-border: rgba(109, 94, 252, 0.52);
+      --tooltip-bg: #1b1d29;
+      --tooltip-border: #32364a;
+      --tip-bg: #171926;
+      --text-primary: #f4f5fa;
+      --text-secondary: #a3a8be;
+      --text-muted: #8c92aa;
+      --icon-color: #e4e6f2;
+      --icon-hover-bg: #23263a;
+      --icon-hover-border: rgba(255, 255, 255, 0.12);
+      --icon-hover-color: #ffffff;
+      --accent: #6d5efc;
+      --accent-hover: #8073ff;
+      --accent-soft: rgba(109, 94, 252, 0.25);
+      --accent-border: rgba(109, 94, 252, 0.55);
+      --accent-text: #c4b5fd;
+      --accent-icon: #a5b4fc;
+      --rail-bg: rgba(255, 255, 255, 0.15);
+      --rail-buffered: rgba(255, 255, 255, 0.24);
+      --divider: rgba(255, 255, 255, 0.10);
+      --avatar-border: rgba(255, 255, 255, 0.16);
+      --muted-btn-bg: #1f2234;
+      --muted-btn-hover: #272b42;
+      --q-item-color: #d4d8e8;
+      --q-item-hover: #222534;
+      --q-header-color: #6c728a;
+      --thumb-bg: #ffffff;
+      --exit-hover-color: #ffffff;
+    }
+    :root[data-theme="light"] {
+      --pill-bg: rgba(255, 255, 255, 0.94);
+      --pill-border: rgba(91, 77, 240, 0.36);
+      --pill-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+      --dock-shadow: 0 12px 34px rgba(15, 23, 42, 0.28);
+      --popup-bg: #ffffff;
+      --popup-border: rgba(91, 77, 240, 0.42);
+      --tooltip-bg: #ffffff;
+      --tooltip-border: #cbd5e1;
+      --tip-bg: #ffffff;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --icon-color: #334155;
+      --icon-hover-bg: #e6ebf4;
+      --icon-hover-border: #cbd5e1;
+      --icon-hover-color: #0f172a;
+      --accent: #5b4df0;
+      --accent-hover: #4c3ee0;
+      --accent-soft: rgba(91, 77, 240, 0.14);
+      --accent-border: rgba(91, 77, 240, 0.48);
+      --accent-text: #5b4df0;
+      --accent-icon: #5b4df0;
+      --rail-bg: rgba(15, 23, 42, 0.14);
+      --rail-buffered: rgba(15, 23, 42, 0.24);
+      --divider: rgba(15, 23, 42, 0.12);
+      --avatar-border: rgba(15, 23, 42, 0.14);
+      --muted-btn-bg: #e6ebf4;
+      --muted-btn-hover: #d8e0ec;
+      --q-item-color: #1e293b;
+      --q-item-hover: #eef2f8;
+      --q-header-color: #64748b;
+      --thumb-bg: #ffffff;
+      --exit-hover-color: #4c3ee0;
+    }
+    :root[data-theme="slate"] {
+      --pill-bg: rgba(35, 36, 40, 0.95);
+      --pill-border: rgba(88, 101, 242, 0.50);
+      --pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.56);
+      --dock-shadow: 0 12px 34px rgba(0, 0, 0, 0.64);
+      --popup-bg: #2b2d31;
+      --popup-border: rgba(88, 101, 242, 0.54);
+      --tooltip-bg: #232428;
+      --tooltip-border: #4e5058;
+      --tip-bg: #1e1f22;
+      --text-primary: #f2f3f5;
+      --text-secondary: #b5bac1;
+      --text-muted: #949ba4;
+      --icon-color: #dbdee1;
+      --icon-hover-bg: #404249;
+      --icon-hover-border: rgba(255, 255, 255, 0.12);
+      --icon-hover-color: #ffffff;
+      --accent: #5865f2;
+      --accent-hover: #7983f5;
+      --accent-soft: rgba(88, 101, 242, 0.24);
+      --accent-border: rgba(88, 101, 242, 0.58);
+      --accent-text: #99a3ff;
+      --accent-icon: #7983f5;
+      --rail-bg: rgba(255, 255, 255, 0.16);
+      --rail-buffered: rgba(255, 255, 255, 0.24);
+      --divider: rgba(255, 255, 255, 0.10);
+      --avatar-border: rgba(255, 255, 255, 0.16);
+      --muted-btn-bg: #383a40;
+      --muted-btn-hover: #404249;
+      --q-item-color: #dbdee1;
+      --q-item-hover: #383a40;
+      --q-header-color: #949ba4;
+      --thumb-bg: #ffffff;
+      --exit-hover-color: #ffffff;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
       background: #0a0a0e;
-      color: #f4f4f8;
+      color: var(--text-primary);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #stage {
@@ -974,7 +1100,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       height: 34px;
       border-radius: 50%;
       border: 3px solid rgba(255,255,255,0.12);
-      border-top-color: #6d5efc;
+      border-top-color: var(--accent);
       animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -1001,11 +1127,11 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       right: 18px;
       bottom: 8px;
       width: 146px;
-      background: #1b1d29;
-      border: 1px solid rgba(109, 94, 252, 0.52);
+      background: var(--popup-bg);
+      border: 1px solid var(--popup-border);
       border-radius: 12px;
       padding: 6px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+      box-shadow: var(--dock-shadow);
       display: none;
       flex-direction: column;
       gap: 3px;
@@ -1016,7 +1142,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.05em;
-      color: #6c728a;
+      color: var(--q-header-color);
       padding: 4px 8px 6px 8px;
       text-transform: uppercase;
     }
@@ -1028,16 +1154,16 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       border-radius: 8px;
       border: 0;
       background: transparent;
-      color: #d4d8e8;
+      color: var(--q-item-color);
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       text-align: left;
       width: 100%;
     }
-    .q-item:hover { background: #222534; }
+    .q-item:hover { background: var(--q-item-hover); }
     .q-item.active {
-      background: #6d5efc;
+      background: var(--accent);
       color: #ffffff;
     }
     .q-hd {
@@ -1045,8 +1171,8 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       font-weight: 700;
       padding: 1px 5px;
       border-radius: 4px;
-      background: rgba(109, 94, 252, 0.25);
-      color: #a5b4fc;
+      background: var(--accent-soft);
+      color: var(--accent-icon);
     }
     .q-item.active .q-hd {
       background: rgba(255, 255, 255, 0.22);
@@ -1059,11 +1185,11 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transform: translateX(50%);
       width: max-content;
       max-width: calc(100vw - 24px);
-      background: #1b1d29;
-      border: 1px solid #32364a;
+      background: var(--tooltip-bg);
+      border: 1px solid var(--tooltip-border);
       border-radius: 9px;
       padding: 7px 11px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--pill-shadow);
       pointer-events: none;
       display: none;
       flex-direction: column;
@@ -1074,12 +1200,12 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     #anchored-tooltip .tt-title {
       font-size: 12px;
       font-weight: 600;
-      color: #f4f5fa;
+      color: var(--text-primary);
       white-space: nowrap;
     }
     #anchored-tooltip .tt-sub {
       font-size: 11px;
-      color: #a3a8be;
+      color: var(--text-secondary);
       white-space: nowrap;
     }
     #gpui-seek-preview {
@@ -1089,13 +1215,13 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transform: translateX(-50%);
       padding: 4px 9px;
       border-radius: 999px;
-      background: rgba(22, 24, 36, 0.95);
-      border: 1px solid rgba(109, 94, 252, 0.55);
-      color: #f4f5fa;
+      background: var(--pill-bg);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
       font-family: Consolas, monospace;
       font-size: 11.5px;
       font-weight: 700;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58);
+      box-shadow: var(--pill-shadow);
       pointer-events: none;
       display: none;
       white-space: nowrap;
@@ -1115,10 +1241,10 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       gap: 11px;
       padding: 7px 18px 7px 8px;
       border-radius: 999px;
-      border: 1px solid rgba(109, 94, 252, 0.45);
-      background: rgba(22, 24, 36, 0.94);
-      color: #f4f5fa;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+      border: 1px solid var(--pill-border);
+      background: var(--pill-bg);
+      color: var(--text-primary);
+      box-shadow: var(--pill-shadow);
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
@@ -1143,14 +1269,14 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       align-items: center;
       gap: 8px;
       border-radius: 999px;
-      border: 1px solid rgba(109, 94, 252, 0.45);
-      background: rgba(22, 24, 36, 0.94);
-      color: #f4f5fa;
+      border: 1px solid var(--pill-border);
+      background: var(--pill-bg);
+      color: var(--text-primary);
       font-size: 13px;
       font-weight: 700;
       white-space: nowrap;
       user-select: none;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+      box-shadow: var(--pill-shadow);
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
@@ -1166,7 +1292,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     #app-fs-pos-pill svg {
       width: 14px;
       height: 14px;
-      color: #a5b4fc;
+      color: var(--accent-icon);
       flex-shrink: 0;
       display: block;
     }
@@ -1175,15 +1301,15 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       height: 34px;
       border-radius: 999px;
       flex-shrink: 0;
-      background: rgba(109, 94, 252, 0.25);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: var(--accent-soft);
+      border: 1px solid var(--avatar-border);
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
       font-size: 13px;
       font-weight: 700;
-      color: #c4b5fd;
+      color: var(--accent-text);
     }
     .fs-avatar img {
       width: 100%;
@@ -1200,7 +1326,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     #app-fs-title-text {
       font-size: 15px;
       font-weight: 700;
-      color: #f4f5fa;
+      color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1209,7 +1335,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     #app-fs-channel-text {
       font-size: 12px;
       font-weight: 700;
-      color: #9ca3b5;
+      color: var(--text-secondary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1235,9 +1361,9 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       gap: 12px;
       padding: 8px 16px;
       border-radius: 999px;
-      border: 1px solid rgba(109, 94, 252, 0.48);
-      background: rgba(22, 24, 36, 0.94);
-      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
+      border: 1px solid var(--pill-border);
+      background: var(--pill-bg);
+      box-shadow: var(--dock-shadow);
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
@@ -1264,7 +1390,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       border-radius: 999px;
       border: 1px solid transparent;
       background: transparent;
-      color: #e4e6f2;
+      color: var(--icon-color);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1272,9 +1398,9 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
     }
     .fs-icon-btn:hover:not(:disabled) {
-      background: #23263a;
-      border-color: rgba(255, 255, 255, 0.12);
-      color: #ffffff;
+      background: var(--icon-hover-bg);
+      border-color: var(--icon-hover-border);
+      color: var(--icon-hover-color);
     }
     .fs-icon-btn:disabled {
       opacity: 0.35;
@@ -1288,7 +1414,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       line-height: 0;
       border-radius: 999px;
       border: 0;
-      background: #6d5efc;
+      background: var(--accent);
       color: #ffffff;
       display: inline-flex;
       align-items: center;
@@ -1296,7 +1422,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       cursor: pointer;
       transition: background 0.14s ease;
     }
-    .fs-play-btn:hover { background: #8073ff; }
+    .fs-play-btn:hover { background: var(--accent-hover); }
     .fs-play-btn svg { width: 16px; height: 16px; display: block; }
 
     .fs-seek-group {
@@ -1310,12 +1436,12 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       font-family: Consolas, monospace;
       font-size: 11.5px;
       font-weight: 700;
-      color: #c8cde0;
+      color: var(--text-primary);
       white-space: nowrap;
       user-select: none;
       flex-shrink: 0;
     }
-    .fs-time.muted { color: #8c92aa; font-weight: 600; }
+    .fs-time.muted { color: var(--text-muted); font-weight: 600; }
     #fs-live-badge {
       display: none;
       align-items: center;
@@ -1360,7 +1486,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       width: 100%;
       height: 5px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
+      background: var(--rail-bg);
       overflow: hidden;
       transition: height 0.12s ease;
     }
@@ -1374,7 +1500,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       top: 0;
       bottom: 0;
       width: 0%;
-      background: rgba(255, 255, 255, 0.22);
+      background: var(--rail-buffered);
       border-radius: 999px;
     }
     #fs-seek-fill {
@@ -1383,7 +1509,7 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       top: 0;
       bottom: 0;
       width: 0%;
-      background: #6d5efc;
+      background: var(--accent);
       border-radius: 999px;
     }
     #fs-seek-thumb {
@@ -1395,9 +1521,9 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       margin-left: -6.5px;
       margin-top: -6.5px;
       border-radius: 999px;
-      background: #ffffff;
-      border: 2px solid #6d5efc;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      background: var(--thumb-bg);
+      border: 2px solid var(--accent);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.12s ease;
@@ -1413,16 +1539,16 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transform: translateX(-50%);
       padding: 3px 8px;
       border-radius: 999px;
-      background: #171926;
-      border: 1px solid rgba(109, 94, 252, 0.55);
-      color: #f4f5fa;
+      background: var(--tip-bg);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
       font-family: Consolas, monospace;
       font-size: 11px;
       font-weight: 700;
       pointer-events: none;
       white-space: nowrap;
       display: none;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--pill-shadow);
     }
     #fs-seek-tip.open { display: block; }
 
@@ -1433,14 +1559,14 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       flex-shrink: 0;
     }
     #fs-mute-btn.is-muted {
-      background: #1f2234;
-      border-color: rgba(255, 255, 255, 0.10);
-      color: #d4d8eb;
+      background: var(--muted-btn-bg);
+      border-color: var(--icon-hover-border);
+      color: var(--text-primary);
     }
     #fs-mute-btn.is-muted:hover {
-      background: #272b42;
-      border-color: rgba(255, 255, 255, 0.18);
-      color: #ffffff;
+      background: var(--muted-btn-hover);
+      border-color: var(--icon-hover-border);
+      color: var(--icon-hover-color);
     }
     #fs-vol-track {
       position: relative;
@@ -1454,13 +1580,13 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       width: 100%;
       height: 4px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.16);
+      background: var(--rail-bg);
       overflow: hidden;
     }
     #fs-vol-fill {
       height: 100%;
       width: 100%;
-      background: #6d5efc;
+      background: var(--accent);
       border-radius: 999px;
     }
     #fs-vol-thumb {
@@ -1472,8 +1598,8 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       margin-left: -5.5px;
       margin-top: -5.5px;
       border-radius: 999px;
-      background: #ffffff;
-      border: 2px solid #6d5efc;
+      background: var(--thumb-bg);
+      border: 2px solid var(--accent);
       pointer-events: none;
     }
     #fs-vol-tip {
@@ -1483,16 +1609,16 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transform: translateX(-50%);
       padding: 3px 8px;
       border-radius: 999px;
-      background: #171926;
-      border: 1px solid rgba(109, 94, 252, 0.55);
-      color: #f4f5fa;
+      background: var(--tip-bg);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
       font-family: Consolas, monospace;
       font-size: 11px;
       font-weight: 700;
       pointer-events: none;
       white-space: nowrap;
       display: none;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--pill-shadow);
     }
     #fs-vol-tip.open { display: block; }
     .fs-dock-actions {
@@ -1501,16 +1627,16 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       justify-content: center;
       flex-shrink: 0;
       padding: 0 12px;
-      border-left: 1px solid rgba(255, 255, 255, 0.10);
-      border-right: 1px solid rgba(255, 255, 255, 0.10);
+      border-left: 1px solid var(--divider);
+      border-right: 1px solid var(--divider);
     }
     #fs-exit-dock-btn {
-      color: #c4b5fd;
+      color: var(--accent-text);
     }
     #fs-exit-dock-btn:hover {
-      background: rgba(109, 94, 252, 0.24);
-      border-color: rgba(109, 94, 252, 0.55);
-      color: #ffffff;
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--exit-hover-color);
     }
     #fs-dock-tooltip {
       position: absolute;
@@ -1519,11 +1645,11 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
       transform: translateX(-50%);
       width: max-content;
       max-width: 260px;
-      background: #1b1d29;
-      border: 1px solid #32364a;
+      background: var(--tooltip-bg);
+      border: 1px solid var(--tooltip-border);
       border-radius: 9px;
       padding: 6px 10px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
+      box-shadow: var(--pill-shadow);
       pointer-events: none;
       display: none;
       flex-direction: column;
@@ -1534,12 +1660,12 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     #fs-dock-tt-title {
       font-size: 12px;
       font-weight: 600;
-      color: #f4f5fa;
+      color: var(--text-primary);
       white-space: nowrap;
     }
     #fs-dock-tt-sub {
       font-size: 11px;
-      color: #a3a8be;
+      color: var(--text-secondary);
       white-space: nowrap;
     }
   </style>
@@ -2687,6 +2813,10 @@ const PLAYER_HTML: &str = r#"<!DOCTYPE html>
     };
 
     window.valPlayer = {
+      setTheme: function(mode) {
+        const clean = (mode === 'light' || mode === 'slate') ? mode : 'default';
+        document.documentElement.setAttribute('data-theme', clean);
+      },
       setLanguage: function(lang) {
         uiLang = lang === 'en' ? 'en' : 'de';
         document.documentElement.lang = uiLang;

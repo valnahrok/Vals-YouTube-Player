@@ -9,10 +9,12 @@ pub enum AppLanguage {
 }
 
 impl AppLanguage {
-    pub fn code(self) -> &'static str {
+    pub const ALL: [Self; 2] = [Self::De, Self::En];
+
+    pub fn display_name(self) -> &'static str {
         match self {
-            Self::De => "DE",
-            Self::En => "EN",
+            Self::De => "Deutsch (German)",
+            Self::En => "English",
         }
     }
 
@@ -22,15 +24,51 @@ impl AppLanguage {
             Self::En => "en",
         }
     }
+}
 
-    pub fn toggled(self) -> Self {
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    Default,
+    Light,
+    Slate,
+}
+
+impl ThemeMode {
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::De => Self::En,
-            Self::En => Self::De,
+            Self::Default => "Default",
+            Self::Light => "Light",
+            Self::Slate => "Slate",
+        }
+    }
+
+    pub fn js_code(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Light => "light",
+            Self::Slate => "slate",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw {
+            "Light" => Self::Light,
+            "Slate" => Self::Slate,
+            _ => Self::Default,
         }
     }
 }
 
+/// Checks whether a YouTube duration label represents a live broadcast.
+#[inline]
+fn is_live_duration_label(duration: &str) -> bool {
+    let trimmed = duration.trim();
+    trimmed.eq_ignore_ascii_case("live") || trimmed.eq_ignore_ascii_case("live-stream")
+}
+
+/// A single video entry inside a playlist, tracking playback resume position and watched state.
+/// Live streams never accumulate watched state or resume timestamps.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoItem {
     pub id: String,
@@ -56,8 +94,7 @@ impl VideoItem {
     ) -> Self {
         let video_id = video_id.into();
         let duration_str = duration.into();
-        let is_live = duration_str.trim().eq_ignore_ascii_case("live")
-            || duration_str.trim().eq_ignore_ascii_case("live-stream");
+        let is_live = is_live_duration_label(&duration_str);
         Self {
             id: Uuid::new_v4().to_string(),
             video_id,
@@ -75,12 +112,12 @@ impl VideoItem {
         }
     }
 
+    #[inline]
     pub fn is_live_stream(&self) -> bool {
-        self.is_live
-            || self.duration.trim().eq_ignore_ascii_case("live")
-            || self.duration.trim().eq_ignore_ascii_case("live-stream")
+        self.is_live || is_live_duration_label(&self.duration)
     }
 
+    /// Promotes a video to live-stream mode and clears any non-applicable progress fields.
     pub fn mark_live(&mut self) {
         self.is_live = true;
         self.duration = "LIVE".to_string();
@@ -89,6 +126,8 @@ impl VideoItem {
         self.resume_position_seconds = 0.0;
     }
 
+    /// Returns a meaningful resume timestamp in seconds, or `0.0` if the video is live,
+    /// near the very beginning (< 2s), or already within 5 seconds of the end.
     pub fn effective_resume_seconds(&self) -> f64 {
         if self.is_live_stream() {
             return 0.0;
@@ -186,7 +225,7 @@ impl PlaylistStats {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Playlist {
     pub id: String,
     pub name: String,
@@ -376,36 +415,40 @@ impl Playlist {
     }
 
     /// Merge newly fetched videos from a YouTube playlist sync while preserving watched state & timestamps.
+    /// Borrows `video_id` keys directly from `self.videos` to avoid cloning every ID during sync.
     pub fn merge_synced_videos(&mut self, incoming: Vec<VideoItem>) {
         use std::collections::HashMap;
-        let state_by_vid: HashMap<String, (bool, f64, bool)> = self
-            .videos
-            .iter()
-            .map(|v| {
-                (
-                    v.video_id.clone(),
-                    (v.watched, v.resume_position_seconds, v.is_live_stream()),
-                )
-            })
-            .collect();
+        let merged = {
+            let state_by_vid: HashMap<&str, (bool, f64, bool)> = self
+                .videos
+                .iter()
+                .map(|v| {
+                    (
+                        v.video_id.as_str(),
+                        (v.watched, v.resume_position_seconds, v.is_live_stream()),
+                    )
+                })
+                .collect();
 
-        let merged = incoming
-            .into_iter()
-            .map(|mut item| {
-                if let Some(&(was_watched, saved_pos, was_live)) = state_by_vid.get(&item.video_id)
-                {
-                    if item.is_live_stream() || (was_live && item.duration_seconds.is_none()) {
+            incoming
+                .into_iter()
+                .map(|mut item| {
+                    if let Some(&(was_watched, saved_pos, was_live)) =
+                        state_by_vid.get(item.video_id.as_str())
+                    {
+                        if item.is_live_stream() || (was_live && item.duration_seconds.is_none()) {
+                            item.mark_live();
+                        } else {
+                            item.watched = was_watched;
+                            item.resume_position_seconds = saved_pos;
+                        }
+                    } else if item.is_live_stream() {
                         item.mark_live();
-                    } else {
-                        item.watched = was_watched;
-                        item.resume_position_seconds = saved_pos;
                     }
-                } else if item.is_live_stream() {
-                    item.mark_live();
-                }
-                item
-            })
-            .collect();
+                    item
+                })
+                .collect()
+        };
 
         self.videos = merged;
         if let Some(idx) = self.last_played_index
@@ -539,6 +582,8 @@ pub struct LibraryData {
     #[serde(default)]
     pub language: AppLanguage,
     #[serde(default)]
+    pub theme: ThemeMode,
+    #[serde(default)]
     pub user_name: String,
 }
 
@@ -662,6 +707,7 @@ impl Default for LibraryData {
             playlist_sort_mode: PlaylistSortMode::Manual,
             preferred_quality: default_preferred_quality(),
             language: AppLanguage::De,
+            theme: ThemeMode::Default,
             user_name: String::new(),
         }
     }
@@ -743,45 +789,36 @@ pub fn format_duration_hours_minutes_in(total_seconds: u64, lang: AppLanguage) -
     let total_minutes = total_seconds / 60;
     let hours = total_minutes / 60;
     let minutes = total_minutes % 60;
-    match lang {
-        AppLanguage::De => {
-            if hours > 0 {
-                if minutes > 0 {
-                    format!("{} Std. {} Min.", hours, minutes)
-                } else {
-                    format!("{} Std.", hours)
-                }
-            } else {
-                format!("{} Min.", minutes.max(1))
-            }
+    let s = crate::i18n::t(lang);
+    if hours > 0 {
+        if minutes > 0 {
+            format!(
+                "{} {} {} {}",
+                hours, s.common_unit_hour_short, minutes, s.common_unit_min_short
+            )
+        } else {
+            format!("{} {}", hours, s.common_unit_hour_short)
         }
-        AppLanguage::En => {
-            if hours > 0 {
-                if minutes > 0 {
-                    format!("{} hr {} min", hours, minutes)
-                } else {
-                    format!("{} hr", hours)
-                }
-            } else {
-                format!("{} min", minutes.max(1))
-            }
-        }
+    } else {
+        format!("{} {}", minutes.max(1), s.common_unit_min_short)
     }
 }
 
+/// Parses a `MM:SS` or `HH:MM:SS` duration string into total seconds with zero heap allocations.
 pub fn parse_duration_seconds(label: &str) -> Option<u64> {
-    let parts: Vec<&str> = label.trim().split(':').collect();
-    match parts.as_slice() {
-        [m, s] => {
-            let mins = m.parse::<u64>().ok()?;
-            let secs = s.parse::<u64>().ok()?;
-            Some(mins * 60 + secs)
-        }
-        [h, m, s] => {
-            let hrs = h.parse::<u64>().ok()?;
-            let mins = m.parse::<u64>().ok()?;
-            let secs = s.parse::<u64>().ok()?;
-            Some(hrs * 3600 + mins * 60 + secs)
+    let mut parts = label.trim().split(':');
+    let first = parts.next()?.parse::<u64>().ok()?;
+    let second = parts.next()?.parse::<u64>().ok()?;
+    match (parts.next(), parts.next()) {
+        (None, _) => Some(first.saturating_mul(60).saturating_add(second)),
+        (Some(third), None) => {
+            let secs = third.parse::<u64>().ok()?;
+            Some(
+                first
+                    .saturating_mul(3600)
+                    .saturating_add(second.saturating_mul(60))
+                    .saturating_add(secs),
+            )
         }
         _ => None,
     }
@@ -847,14 +884,16 @@ mod tests {
 
     #[test]
     fn serializes_and_validates_window_state() {
-        let mut data = LibraryData::default();
-        data.window_state = Some(SavedWindowState {
-            x: -1200.0,
-            y: 80.0,
-            width: 1120.0,
-            height: 700.0,
-            mode: SavedWindowMode::Windowed,
-        });
+        let data = LibraryData {
+            window_state: Some(SavedWindowState {
+                x: -1200.0,
+                y: 80.0,
+                width: 1120.0,
+                height: 700.0,
+                mode: SavedWindowMode::Windowed,
+            }),
+            ..LibraryData::default()
+        };
         let raw = serde_json::to_string(&data).unwrap();
         let restored: LibraryData = serde_json::from_str(&raw).unwrap();
         let ws = restored.window_state.unwrap();
@@ -1026,8 +1065,10 @@ mod tests {
         let default_lib = LibraryData::default();
         assert_eq!(default_lib.language, AppLanguage::De);
 
-        let mut en_lib = LibraryData::default();
-        en_lib.language = AppLanguage::En;
+        let en_lib = LibraryData {
+            language: AppLanguage::En,
+            ..LibraryData::default()
+        };
         let raw = serde_json::to_string(&en_lib).expect("serialize");
         let restored: LibraryData = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(restored.language, AppLanguage::En);

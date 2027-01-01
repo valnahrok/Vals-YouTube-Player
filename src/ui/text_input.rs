@@ -16,6 +16,8 @@ pub enum TextInputEvent {
     Changed,
 }
 
+/// Lightweight single-line GPUI text input supporting cursor positioning, mouse drag selection,
+/// keyboard navigation/shortcuts (Ctrl+A/C/V/X), and UTF-8 char-boundary safety.
 pub struct TextInput {
     pub value: String,
     pub placeholder: SharedString,

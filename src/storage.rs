@@ -1,6 +1,6 @@
 use crate::models::{
     AppLanguage, DashboardStats, LibraryData, Playlist, PlaylistFolder, PlaylistSortMode,
-    PlaylistSource, SavedWindowState, TopChannelStat, VideoItem, WatchChartBucket,
+    PlaylistSource, SavedWindowState, ThemeMode, TopChannelStat, VideoItem, WatchChartBucket,
     WatchHistoryEntry, WatchStatsRange,
 };
 use anyhow::{Context, Result};
@@ -13,14 +13,54 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DB_FILENAME: &str = "vytp.db";
+const DB_FILENAME: &str = "vvp.db";
+const LEGACY_DB_FILENAME: &str = "vytp.db";
+const APP_DATA_FOLDER: &str = "ValsVideoPlayer";
+const LEGACY_APP_DATA_FOLDER: &str = "ValsYouTubePlayer";
 const HISTORY_MERGE_WINDOW_SECS: i64 = 30 * 60;
 const DASHBOARD_HISTORY_LIMIT: i64 = 15;
 const HISTORY_THUMBNAIL_RETAIN_LIMIT: i64 = 20;
 
+/// Seamlessly migrates the legacy `%APPDATA%\ValsYouTubePlayer` folder & `vytp.db` database
+/// to `%APPDATA%\ValsVideoPlayer\vvp.db` without data loss and removes obsolete cache files.
+fn migrate_legacy_app_data_in(base: &Path) -> PathBuf {
+    let new_dir = base.join(APP_DATA_FOLDER);
+    let old_dir = base.join(LEGACY_APP_DATA_FOLDER);
+
+    if !new_dir.exists() && old_dir.exists() {
+        let _ = fs::rename(&old_dir, &new_dir);
+    }
+
+    if new_dir.exists() {
+        let new_db = new_dir.join(DB_FILENAME);
+        let old_db = new_dir.join(LEGACY_DB_FILENAME);
+        if !new_db.exists()
+            && old_db.exists()
+            && fs::rename(&old_db, &new_db).is_ok()
+        {
+            for suffix in ["-wal", "-shm"] {
+                let old_side = new_dir.join(format!("{LEGACY_DB_FILENAME}{suffix}"));
+                let new_side = new_dir.join(format!("{DB_FILENAME}{suffix}"));
+                if old_side.exists() && !new_side.exists() {
+                    let _ = fs::rename(&old_side, &new_side);
+                }
+            }
+        }
+        let _ = fs::remove_file(new_dir.join("patchnotes.json"));
+        let _ = fs::remove_file(new_dir.join("patchnotes.json.tmp"));
+    }
+
+    new_dir
+}
+
 pub fn app_data_dir() -> PathBuf {
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("ValsYouTubePlayer")
+    static RESOLVED_DIR: OnceLock<PathBuf> = OnceLock::new();
+    RESOLVED_DIR
+        .get_or_init(|| {
+            let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+            migrate_legacy_app_data_in(&base)
+        })
+        .clone()
 }
 
 pub fn thumbnail_cache_dir() -> PathBuf {
@@ -167,10 +207,128 @@ struct PendingSave {
     deadline: Instant,
 }
 
+/// Compact two-hash structural fingerprint of the library catalog (folders, playlists, videos).
+/// Allows settings-only saves (volume drag, window resize, theme/language switch, sidebar toggle)
+/// to upsert only `app_settings` without deleting and re-inserting hundreds or thousands of videos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CatalogFingerprint {
+    hash_a: u64,
+    hash_b: u64,
+    folder_count: usize,
+    playlist_count: usize,
+    video_count: usize,
+}
+
+impl CatalogFingerprint {
+    fn compute(data: &LibraryData) -> Self {
+        use std::hash::{Hash, Hasher};
+
+        // Two independent hashers (FNV-1a 64-bit + DefaultHasher) provide 128-bit collision resistance
+        // alongside exact structural counts with zero heap allocations.
+        let mut fnv: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut sip = std::collections::hash_map::DefaultHasher::new();
+
+        let mix_bytes = |fnv: &mut u64, sip: &mut std::collections::hash_map::DefaultHasher, b: &[u8]| {
+            for &byte in b {
+                *fnv ^= byte as u64;
+                *fnv = fnv.wrapping_mul(0x0100_0000_01b3);
+            }
+            // Length-prefix separates adjacent variable-length strings unambiguously
+            b.len().hash(sip);
+            sip.write(b);
+            *fnv ^= b.len() as u64;
+            *fnv = fnv.wrapping_mul(0x0100_0000_01b3);
+        };
+
+        let mix_opt_str = |fnv: &mut u64,
+                           sip: &mut std::collections::hash_map::DefaultHasher,
+                           opt: Option<&str>| {
+            match opt {
+                Some(s) => {
+                    mix_bytes(fnv, sip, &[1]);
+                    mix_bytes(fnv, sip, s.as_bytes());
+                }
+                None => mix_bytes(fnv, sip, &[0]),
+            }
+        };
+
+        for folder in &data.folders {
+            mix_bytes(&mut fnv, &mut sip, folder.id.as_bytes());
+            mix_bytes(&mut fnv, &mut sip, folder.name.as_bytes());
+        }
+
+        let mut video_count = 0usize;
+        for pl in &data.playlists {
+            mix_bytes(&mut fnv, &mut sip, pl.id.as_bytes());
+            mix_bytes(&mut fnv, &mut sip, pl.name.as_bytes());
+            mix_bytes(&mut fnv, &mut sip, pl.description.as_bytes());
+            match &pl.source {
+                PlaylistSource::Custom => mix_bytes(&mut fnv, &mut sip, &[0]),
+                PlaylistSource::YouTube {
+                    playlist_id,
+                    source_url,
+                } => {
+                    mix_bytes(&mut fnv, &mut sip, &[1]);
+                    mix_bytes(&mut fnv, &mut sip, playlist_id.as_bytes());
+                    mix_bytes(&mut fnv, &mut sip, source_url.as_bytes());
+                }
+            }
+            mix_opt_str(&mut fnv, &mut sip, pl.cover_url.as_deref());
+            mix_opt_str(&mut fnv, &mut sip, pl.folder_id.as_deref());
+            mix_bytes(
+                &mut fnv,
+                &mut sip,
+                &pl.last_played_index
+                    .map(|i| i as u64)
+                    .unwrap_or(u64::MAX)
+                    .to_le_bytes(),
+            );
+            mix_bytes(&mut fnv, &mut sip, &(pl.videos.len() as u64).to_le_bytes());
+
+            video_count += pl.videos.len();
+            for vid in &pl.videos {
+                mix_bytes(&mut fnv, &mut sip, vid.id.as_bytes());
+                mix_bytes(&mut fnv, &mut sip, vid.video_id.as_bytes());
+                mix_bytes(&mut fnv, &mut sip, vid.title.as_bytes());
+                mix_bytes(&mut fnv, &mut sip, vid.channel.as_bytes());
+                mix_bytes(&mut fnv, &mut sip, vid.duration.as_bytes());
+                mix_bytes(
+                    &mut fnv,
+                    &mut sip,
+                    &vid.duration_seconds.unwrap_or(u64::MAX).to_le_bytes(),
+                );
+                mix_bytes(
+                    &mut fnv,
+                    &mut sip,
+                    &[u8::from(vid.watched), u8::from(vid.is_live)],
+                );
+                mix_bytes(
+                    &mut fnv,
+                    &mut sip,
+                    &vid.resume_position_seconds.to_bits().to_le_bytes(),
+                );
+            }
+        }
+
+        Self {
+            hash_a: fnv,
+            hash_b: sip.finish(),
+            folder_count: data.folders.len(),
+            playlist_count: data.playlists.len(),
+            video_count,
+        }
+    }
+}
+
+struct MainDbState {
+    conn: Connection,
+    last_catalog_fp: Option<CatalogFingerprint>,
+}
+
 struct LibrarySaver {
     pending: Mutex<Option<PendingSave>>,
     notify: Condvar,
-    db: Mutex<Option<Connection>>,
+    db: Mutex<Option<MainDbState>>,
 }
 
 fn library_saver() -> &'static Arc<LibrarySaver> {
@@ -214,7 +372,7 @@ fn library_saver() -> &'static Arc<LibrarySaver> {
                         }
                     };
                     if let Some(data) = next {
-                        let _ = with_main_db(|conn| write_library_on_conn(conn, &data));
+                        let _ = with_main_db_state(|state| write_library_with_cache(state, &data));
                     }
                 }
             });
@@ -222,21 +380,37 @@ fn library_saver() -> &'static Arc<LibrarySaver> {
     })
 }
 
-/// Executes `f` against the lazily initialized persistent SQLite connection for `app_data_dir()`.
-/// Avoids reopening the database file and re-running DDL/PRAGMAs on every save or 10s watch tick.
-fn with_main_db<T>(f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+/// Executes `f` against the lazily initialized persistent SQLite connection and catalog cache.
+fn with_main_db_state<T>(f: impl FnOnce(&mut MainDbState) -> Result<T>) -> Result<T> {
     let saver = library_saver();
     let mut guard = saver
         .db
         .lock()
         .map_err(|_| anyhow::anyhow!("Datenbank-Mutex vergiftet"))?;
     if guard.is_none() {
-        *guard = Some(open_db_in_dir(&app_data_dir())?);
+        *guard = Some(MainDbState {
+            conn: open_db_in_dir(&app_data_dir())?,
+            last_catalog_fp: None,
+        });
     }
-    let Some(conn) = guard.as_mut() else {
+    let Some(state) = guard.as_mut() else {
         return Err(anyhow::anyhow!("Datenbankverbindung nicht verfügbar"));
     };
-    f(conn)
+    f(state)
+}
+
+/// Executes `f` against the persistent SQLite connection for `app_data_dir()`.
+/// Avoids reopening the database file and re-running DDL/PRAGMAs on every save or 10s watch tick.
+fn with_main_db<T>(f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    with_main_db_state(|state| f(&mut state.conn))
+}
+
+fn write_library_with_cache(state: &mut MainDbState, data: &LibraryData) -> Result<()> {
+    let fp = CatalogFingerprint::compute(data);
+    let catalog_unchanged = state.last_catalog_fp == Some(fp);
+    write_library_on_conn(&mut state.conn, data, catalog_unchanged)?;
+    state.last_catalog_fp = Some(fp);
+    Ok(())
 }
 
 fn sort_mode_to_str(mode: PlaylistSortMode) -> &'static str {
@@ -271,7 +445,11 @@ fn language_from_str(s: &str) -> AppLanguage {
     }
 }
 
-fn write_library_on_conn(conn: &mut Connection, data: &LibraryData) -> Result<()> {
+fn write_library_on_conn(
+    conn: &mut Connection,
+    data: &LibraryData,
+    catalog_unchanged: bool,
+) -> Result<()> {
     let tx = conn.transaction()?;
 
     {
@@ -307,76 +485,80 @@ fn write_library_on_conn(conn: &mut Connection, data: &LibraryData) -> Result<()
         ])?;
         upsert_setting.execute(params!["preferred_quality", &data.preferred_quality])?;
         upsert_setting.execute(params!["language", language_to_str(data.language)])?;
+        upsert_setting.execute(params!["theme", data.theme.as_str()])?;
         upsert_setting.execute(params!["user_name", &data.user_name])?;
     }
 
-    // Replace folders, playlists, and videos cleanly inside the same atomic SQLite transaction.
-    // `watch_history` and `daily_watch_stats` are intentionally untouched!
-    tx.execute("DELETE FROM videos", [])?;
-    tx.execute("DELETE FROM playlists", [])?;
-    tx.execute("DELETE FROM folders", [])?;
+    // Fast path: skip rewriting folders/playlists/videos when only app_settings changed.
+    if !catalog_unchanged {
+        // Replace folders, playlists, and videos cleanly inside the same atomic SQLite transaction.
+        // `watch_history` and `daily_watch_stats` are intentionally untouched!
+        tx.execute("DELETE FROM videos", [])?;
+        tx.execute("DELETE FROM playlists", [])?;
+        tx.execute("DELETE FROM folders", [])?;
 
-    {
-        let mut ins_folder =
-            tx.prepare_cached("INSERT INTO folders (id, name, sort_order) VALUES (?1, ?2, ?3)")?;
-        for (idx, folder) in data.folders.iter().enumerate() {
-            ins_folder.execute(params![folder.id, folder.name, idx as i64])?;
+        {
+            let mut ins_folder = tx
+                .prepare_cached("INSERT INTO folders (id, name, sort_order) VALUES (?1, ?2, ?3)")?;
+            for (idx, folder) in data.folders.iter().enumerate() {
+                ins_folder.execute(params![folder.id, folder.name, idx as i64])?;
+            }
         }
-    }
 
-    {
-        let mut ins_pl = tx.prepare_cached(
-            "INSERT INTO playlists (
-                id, name, description, source_kind, source_playlist_id, source_url,
-                cover_url, folder_id, last_played_index, sort_order
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        )?;
-        let mut ins_vid = tx.prepare_cached(
-            "INSERT INTO videos (
-                id, playlist_id, video_id, title, channel, duration, duration_seconds,
-                watched, resume_position_seconds, is_live, sort_order
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        )?;
+        {
+            let mut ins_pl = tx.prepare_cached(
+                "INSERT INTO playlists (
+                    id, name, description, source_kind, source_playlist_id, source_url,
+                    cover_url, folder_id, last_played_index, sort_order
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            let mut ins_vid = tx.prepare_cached(
+                "INSERT INTO videos (
+                    id, playlist_id, video_id, title, channel, duration, duration_seconds,
+                    watched, resume_position_seconds, is_live, sort_order
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?;
 
-        for (p_idx, pl) in data.playlists.iter().enumerate() {
-            let (source_kind, source_pid, source_url) = match &pl.source {
-                PlaylistSource::Custom => ("Custom", None, None),
-                PlaylistSource::YouTube {
-                    playlist_id,
-                    source_url,
-                } => (
-                    "YouTube",
-                    Some(playlist_id.as_str()),
-                    Some(source_url.as_str()),
-                ),
-            };
-            ins_pl.execute(params![
-                pl.id,
-                pl.name,
-                pl.description,
-                source_kind,
-                source_pid,
-                source_url,
-                pl.cover_url,
-                pl.folder_id,
-                pl.last_played_index.map(|i| i as i64),
-                p_idx as i64,
-            ])?;
-
-            for (v_idx, vid) in pl.videos.iter().enumerate() {
-                ins_vid.execute(params![
-                    vid.id,
+            for (p_idx, pl) in data.playlists.iter().enumerate() {
+                let (source_kind, source_pid, source_url) = match &pl.source {
+                    PlaylistSource::Custom => ("Custom", None, None),
+                    PlaylistSource::YouTube {
+                        playlist_id,
+                        source_url,
+                    } => (
+                        "YouTube",
+                        Some(playlist_id.as_str()),
+                        Some(source_url.as_str()),
+                    ),
+                };
+                ins_pl.execute(params![
                     pl.id,
-                    vid.video_id,
-                    vid.title,
-                    vid.channel,
-                    vid.duration,
-                    vid.duration_seconds.map(|s| s as i64),
-                    if vid.watched { 1i64 } else { 0i64 },
-                    vid.resume_position_seconds,
-                    if vid.is_live { 1i64 } else { 0i64 },
-                    v_idx as i64,
+                    pl.name,
+                    pl.description,
+                    source_kind,
+                    source_pid,
+                    source_url,
+                    pl.cover_url,
+                    pl.folder_id,
+                    pl.last_played_index.map(|i| i as i64),
+                    p_idx as i64,
                 ])?;
+
+                for (v_idx, vid) in pl.videos.iter().enumerate() {
+                    ins_vid.execute(params![
+                        vid.id,
+                        pl.id,
+                        vid.video_id,
+                        vid.title,
+                        vid.channel,
+                        vid.duration,
+                        vid.duration_seconds.map(|s| s as i64),
+                        if vid.watched { 1i64 } else { 0i64 },
+                        vid.resume_position_seconds,
+                        if vid.is_live { 1i64 } else { 0i64 },
+                        v_idx as i64,
+                    ])?;
+                }
             }
         }
     }
@@ -387,7 +569,7 @@ fn write_library_on_conn(conn: &mut Connection, data: &LibraryData) -> Result<()
 
 fn write_library_to_dir(dir: &Path, data: &LibraryData) -> Result<()> {
     let mut conn = open_db_in_dir(dir)?;
-    write_library_on_conn(&mut conn, data)
+    write_library_on_conn(&mut conn, data, false)
 }
 
 fn try_load_legacy_json(dir: &Path) -> Option<LibraryData> {
@@ -447,6 +629,7 @@ fn load_library_from_db(conn: &Connection) -> Result<LibraryData> {
                     }
                 }
                 "language" => data.language = language_from_str(&v),
+                "theme" => data.theme = ThemeMode::from_str_lossy(&v),
                 "user_name" => data.user_name = v,
                 _ => {}
             }
@@ -545,7 +728,7 @@ fn load_library_from_db(conn: &Connection) -> Result<LibraryData> {
 fn load_library_from_dir(dir: &Path) -> LibraryData {
     let db_path = dir.join(DB_FILENAME);
 
-    // One-time seamless migration from legacy library.json -> vytp.db
+    // One-time seamless migration from legacy library.json -> vvp.db
     if !db_path.exists()
         && let Some(legacy_data) = try_load_legacy_json(dir)
         && write_library_to_dir(dir, &legacy_data).is_ok()
@@ -570,8 +753,13 @@ pub fn load_library() -> LibraryData {
     if !db_path.exists() {
         return load_library_from_dir(&dir);
     }
-    with_main_db(|conn| load_library_from_db(conn))
-        .unwrap_or_else(|_| load_library_from_dir(&dir))
+    with_main_db_state(|state| {
+        let data = load_library_from_db(&state.conn)?;
+        // Seed the catalog fingerprint so subsequent settings-only saves take the fast path.
+        state.last_catalog_fp = Some(CatalogFingerprint::compute(&data));
+        Ok(data)
+    })
+    .unwrap_or_else(|_| load_library_from_dir(&dir))
 }
 
 /// Queues a non-blocking debounced background save on the dedicated writer thread.
@@ -606,7 +794,7 @@ pub fn flush_library(data: &LibraryData, force: bool) -> Result<()> {
     if !force && !had_pending {
         return Ok(());
     }
-    with_main_db(|conn| write_library_on_conn(conn, data))
+    with_main_db_state(|state| write_library_with_cache(state, data))
 }
 
 // --- Incremental Watch History & Playback Statistics (SQLite) ---
@@ -995,11 +1183,11 @@ fn load_dashboard_stats_on_conn(
             {
                 by_year.insert(row.0, row.1);
             }
-            let cur_year: i32 = conn.query_row(
-                "SELECT CAST(strftime('%Y', 'now', 'localtime') AS INTEGER)",
-                [],
-                |r| r.get(0),
-            )?;
+            // Derive current year directly from `today_str` ("YYYY-MM-DD") to avoid an extra SQL query.
+            let cur_year: i32 = today_str
+                .get(0..4)
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(2026);
             let start_year = by_year
                 .keys()
                 .copied()
@@ -1121,7 +1309,8 @@ fn thumbnail_index() -> &'static RwLock<HashMap<String, PathBuf>> {
                 let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                if fs::metadata(&path).map(|m| m.len() >= 256).unwrap_or(false) {
+                // Use directory-entry metadata directly (avoids a separate stat syscall per file on Windows).
+                if entry.metadata().map(|m| m.len() >= 256).unwrap_or(false) {
                     map.insert(stem.to_string(), path);
                 }
             }
@@ -1152,25 +1341,27 @@ pub fn cached_thumbnail_if_exists(video_id: &str) -> Option<PathBuf> {
     None
 }
 
-/// Detects the image container format from raw magic bytes and enforces a minimum valid size.
-pub fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() < 256 {
+/// Detects the image container format from a short header slice (at least 12 bytes) and total file size.
+/// Allows validating cached files on disk by reading only 12 bytes instead of the whole image.
+pub fn detect_image_extension_header(header: &[u8], total_len: u64) -> Option<&'static str> {
+    if total_len < 256 {
         return None;
     }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+    if header.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some("jpg");
     }
-    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+    if header.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
         return Some("png");
     }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+    if header.len() >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP" {
         return Some("webp");
     }
     None
 }
 
-pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
-    detect_image_extension(bytes).is_some()
+/// Detects the image container format from raw magic bytes and enforces a minimum valid size.
+pub fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    detect_image_extension_header(bytes, bytes.len() as u64)
 }
 
 /// Removes cached thumbnail files on disk that are no longer referenced by any playlist/video
@@ -1223,7 +1414,7 @@ pub fn prune_orphaned_thumbnails(valid_keys: &HashSet<String>) -> usize {
 /// Removes stale per-PID temp WebView2 user-data folders left behind by previous crashed sessions.
 pub fn cleanup_stale_webview_dirs() {
     let temp = std::env::temp_dir();
-    let my_prefix = format!("vytp-wv2-{}-", std::process::id());
+    let my_dir = format!("VVP-WebView2-{}", std::process::id());
     let Ok(entries) = fs::read_dir(&temp) else {
         return;
     };
@@ -1232,7 +1423,10 @@ pub fn cleanup_stale_webview_dirs() {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if name_str.starts_with("vytp-wv2-") && !name_str.starts_with(&my_prefix) {
+        let is_stale_current = name_str.starts_with("VVP-WebView2-") && name_str != my_dir;
+        let is_stale_legacy =
+            name_str.starts_with("VYTP-WebView2-") || name_str.starts_with("vytp-wv2-");
+        if is_stale_current || is_stale_legacy {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -1259,7 +1453,7 @@ mod tests {
         webp[0..4].copy_from_slice(b"RIFF");
         webp[8..12].copy_from_slice(b"WEBP");
         assert_eq!(detect_image_extension(&webp), Some("webp"));
-        assert!(is_valid_image_bytes(&webp));
+        assert_eq!(detect_image_extension_header(&webp[..12], 300), Some("webp"));
 
         let mut jpg = vec![0u8; 300];
         jpg[0..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
@@ -1271,17 +1465,21 @@ mod tests {
 
         let html_err = b"<html>404 Not Found</html>".repeat(20);
         assert_eq!(detect_image_extension(&html_err), None);
-        assert!(!is_valid_image_bytes(&[0xFF, 0xD8, 0xFF, 0x00]));
+        assert_eq!(detect_image_extension(&[0xFF, 0xD8, 0xFF, 0x00]), None);
+        assert_eq!(detect_image_extension_header(&jpg[..12], 128), None);
     }
 
     #[test]
     fn sqlite_roundtrip_preserves_folders_playlists_videos_and_settings() {
         let dir = temp_test_dir("roundtrip");
-        let mut data = LibraryData::default();
-        data.user_name = "Val".to_string();
-        data.volume = 64;
-        data.language = AppLanguage::En;
-        data.playlist_sort_mode = PlaylistSortMode::ProgressDesc;
+        let mut data = LibraryData {
+            user_name: "Val".to_string(),
+            volume: 64,
+            language: AppLanguage::En,
+            theme: ThemeMode::Slate,
+            playlist_sort_mode: PlaylistSortMode::ProgressDesc,
+            ..LibraryData::default()
+        };
 
         let folder = PlaylistFolder::new("Musik");
         let fid = folder.id.clone();
@@ -1304,6 +1502,7 @@ mod tests {
         assert_eq!(restored.user_name, "Val");
         assert_eq!(restored.volume, 64);
         assert_eq!(restored.language, AppLanguage::En);
+        assert_eq!(restored.theme, ThemeMode::Slate);
         assert_eq!(restored.playlist_sort_mode, PlaylistSortMode::ProgressDesc);
         assert_eq!(restored.folders.len(), 1);
         assert_eq!(restored.playlists.len(), 1);
@@ -1322,9 +1521,11 @@ mod tests {
         let dir = temp_test_dir("migrate");
         fs::create_dir_all(&dir).expect("mkdir");
 
-        let mut legacy = LibraryData::default();
-        legacy.volume = 72;
-        legacy.playlists.push(Playlist::new_custom("Old Collection", ""));
+        let legacy = LibraryData {
+            volume: 72,
+            playlists: vec![Playlist::new_custom("Old Collection", "")],
+            ..LibraryData::default()
+        };
         let raw = serde_json::to_string_pretty(&legacy).expect("serialize");
         fs::write(dir.join("library.json"), raw).expect("write legacy json");
 
@@ -1459,5 +1660,79 @@ mod tests {
         assert!(!traversal.contains('.'));
         assert!(!traversal.contains('?'));
         assert_eq!(traversal.as_ref(), "etcpasswdfoo1");
+    }
+
+    #[test]
+    fn migrates_legacy_appdata_folder_and_db_to_vvp() {
+        let base = temp_test_dir("appdata_migrate");
+        let legacy_dir = base.join(LEGACY_APP_DATA_FOLDER);
+        fs::create_dir_all(legacy_dir.join("thumbnails")).expect("mkdir legacy");
+
+        // Write a real SQLite DB under the old filename + obsolete patchnotes.json
+        let conn = Connection::open(legacy_dir.join(LEGACY_DB_FILENAME)).expect("open legacy db");
+        conn.execute_batch(
+            "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO app_settings (key, value) VALUES ('user_name', 'Val');",
+        )
+        .expect("seed legacy db");
+        drop(conn);
+        fs::write(legacy_dir.join("patchnotes.json"), "[]").expect("write obsolete patchnotes");
+        fs::write(legacy_dir.join("thumbnails").join("abc.jpg"), b"thumb").expect("write thumb");
+
+        let resolved = migrate_legacy_app_data_in(&base);
+        assert_eq!(resolved, base.join(APP_DATA_FOLDER));
+        assert!(!legacy_dir.exists());
+        assert!(resolved.join(DB_FILENAME).exists());
+        assert!(!resolved.join(LEGACY_DB_FILENAME).exists());
+        assert!(!resolved.join("patchnotes.json").exists());
+        assert!(resolved.join("thumbnails").join("abc.jpg").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn settings_only_save_preserves_catalog_and_detects_mutations() {
+        let dir = temp_test_dir("catalog_fp");
+        let mut state = MainDbState {
+            conn: open_db_in_dir(&dir).expect("open db"),
+            last_catalog_fp: None,
+        };
+
+        let mut data = LibraryData {
+            volume: 80,
+            ..LibraryData::default()
+        };
+        let mut pl = Playlist::new_custom("Mix", "");
+        pl.videos
+            .push(VideoItem::new("dQw4w9WgXcQ", "Song", "Artist", "3:33", Some(213)));
+        data.playlists.push(pl);
+
+        // First write persists both settings and catalog
+        write_library_with_cache(&mut state, &data).expect("initial write");
+        let fp_initial = state.last_catalog_fp;
+        assert!(fp_initial.is_some());
+
+        // Settings-only update hits fast path while preserving catalog rows intact
+        data.volume = 42;
+        data.theme = ThemeMode::Slate;
+        assert_eq!(Some(CatalogFingerprint::compute(&data)), fp_initial);
+        write_library_with_cache(&mut state, &data).expect("settings-only write");
+
+        let reloaded = load_library_from_db(&state.conn).expect("reload");
+        assert_eq!(reloaded.volume, 42);
+        assert_eq!(reloaded.theme, ThemeMode::Slate);
+        assert_eq!(reloaded.playlists.len(), 1);
+        assert_eq!(reloaded.playlists[0].videos.len(), 1);
+
+        // Mutating a video field changes the fingerprint and rewrites the catalog
+        data.playlists[0].videos[0].watched = true;
+        assert_ne!(Some(CatalogFingerprint::compute(&data)), fp_initial);
+        write_library_with_cache(&mut state, &data).expect("catalog write");
+
+        let reloaded2 = load_library_from_db(&state.conn).expect("reload after mutation");
+        assert!(reloaded2.playlists[0].videos[0].watched);
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
