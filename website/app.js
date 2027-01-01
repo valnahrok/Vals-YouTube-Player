@@ -301,7 +301,7 @@
     });
   });
 
-  // Live GitHub Latest Release metadata (cleanly falls back to v1.1.1 if offline/rate-limited)
+  // Live GitHub Latest Release metadata (cleanly falls back to v1.1.2 if offline/rate-limited)
   async function hydrateLatestRelease() {
     try {
       const res = await fetch("https://api.github.com/repos/valnahrok/Vals-YouTube-Player/releases/latest", {

@@ -447,7 +447,8 @@ pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf
 }
 
 /// Launches the verified Inno Setup installer elevated via Win32 `ShellExecuteW` (`runas`)
-/// in silent mode with `/LaunchApp=1` so the updated app automatically restarts upon completion.
+/// in very-silent mode (`/VERYSILENT`) with `/LaunchApp=1` so the update installs without
+/// any wizard/progress window and the updated app automatically restarts upon completion.
 pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -461,7 +462,7 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
     let verb = to_wide(std::ffi::OsStr::new("runas"));
     let file = to_wide(installer_path.as_os_str());
     let params = to_wide(std::ffi::OsStr::new(
-        "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART /LaunchApp=1",
+        "/VERYSILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART /LaunchApp=1",
     ));
 
     let ret = unsafe {

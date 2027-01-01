@@ -541,6 +541,7 @@ pub fn render_playlists_grid_view(
                                                     pl,
                                                     stats: pl_stats,
                                                     is_playing: !pl_stats.is_live_only
+                                                        && !pl_stats.all_watched()
                                                         && playing_playlist_id.as_deref()
                                                             == Some(pl.id.as_str()),
                                                     drop_side,
@@ -628,6 +629,7 @@ fn render_playlist_card(
     let watched = stats.watched;
     let ratio = stats.progress_ratio();
     let all_watched = stats.all_watched();
+    let is_playing = is_playing && !all_watched;
     let is_live_only = stats.is_live_only;
     let can_reset_watched = stats.has_resettable;
     let is_yt = pl.is_youtube_imported();
