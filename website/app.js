@@ -6,7 +6,7 @@
       nav_shortcuts: "Shortcuts",
       nav_why: "Why Val's Video Player?",
       nav_download: "Download",
-      badge_vibecoded: "100% Vibecoded",
+      badge_vibecoded: "Vibecoded",
       badge_platform: "Windows 10/11 (x64) • Free & Local",
       hero_title:
         'Your YouTube Playlists.<br /><span class="text-gradient">Clean, Fast, Distraction-Free.</span>',
@@ -76,9 +76,9 @@
       key_f: "Toggle fullscreen",
       key_esc: "Exit fullscreen / close active dialog",
       why_eyebrow: "WHY VAL'S VIDEO PLAYER?",
-      why_title: "Made for Everyday Watching. 100% Vibecoded.",
+      why_title: "Made for Everyday Watching. Vibecoded.",
       why_desc:
-        "Built from scratch as a 100% AI-assisted vibecoding project to replace cluttered browser tabs with a calm, fast, and genuinely enjoyable desktop player.",
+        "Built from scratch as an AI-assisted vibecoding project to replace cluttered browser tabs with a calm, fast, and genuinely enjoyable desktop player.",
       why_1_t: "No Account Needed",
       why_1_d: "Just paste a link and start watching",
       why_2_t: "Zero Clutter",
@@ -104,7 +104,7 @@
       nav_shortcuts: "Shortcuts",
       nav_why: "Warum Val's Video Player?",
       nav_download: "Download",
-      badge_vibecoded: "100% Vibecoded",
+      badge_vibecoded: "Vibecoded",
       badge_platform: "Windows 10/11 (x64) • Kostenlos & Lokal",
       hero_title:
         'Deine YouTube-Playlisten.<br /><span class="text-gradient">Schnell, aufgeräumt, ohne Ablenkung.</span>',
@@ -174,9 +174,9 @@
       key_f: "Vollbild umschalten",
       key_esc: "Vollbild beenden / Dialog schließen",
       why_eyebrow: "WARUM VAL'S VIDEO PLAYER?",
-      why_title: "Gemacht für den Alltag. 100% Vibecoded.",
+      why_title: "Gemacht für den Alltag. Vibecoded.",
       why_desc:
-        "Entstanden zu 100 % durch KI-gestütztes Vibecoding, um chaotische Browser-Tabs durch einen ruhigen, schnellen und angenehmen Desktop-Player zu ersetzen.",
+        "Entstanden durch KI-gestütztes Vibecoding, um chaotische Browser-Tabs durch einen ruhigen, schnellen und angenehmen Desktop-Player zu ersetzen.",
       why_1_t: "Ohne Account",
       why_1_d: "Link einfügen und direkt loslegen",
       why_2_t: "Keine Ablenkung",
@@ -307,7 +307,7 @@
     });
   });
 
-  // Live GitHub Latest Release metadata (cleanly falls back to v1.2.2 if offline/rate-limited)
+  // Live GitHub Latest Release metadata (cleanly falls back to v1.2.3 if offline/rate-limited)
   async function hydrateLatestRelease() {
     try {
       const res = await fetch("https://api.github.com/repos/valnahrok/Vals-YouTube-Player/releases/latest", {

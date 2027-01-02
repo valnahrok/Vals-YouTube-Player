@@ -2,11 +2,11 @@
   <img src="assets/app_icon.png" alt="Val's Video Player Logo" width="84" />
   <h1>Val's Video Player</h1>
   <p>
-    <strong>A Player for YouTube</strong> — a fast, distraction-free Windows desktop app for managing and watching your YouTube playlists, music mixes, and live streams — 100% vibecoded.
+    <strong>A Player for YouTube</strong> — a fast, distraction-free Windows desktop app for managing and watching your YouTube playlists, music mixes, and live streams — vibecoded.
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/100%25-Vibecoded-6c5ce7?style=flat-square" alt="100% Vibecoded" />
+    <img src="https://img.shields.io/badge/Vibecoded-6c5ce7?style=flat-square" alt="Vibecoded" />
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square" alt="Windows x64" />
     <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20GPUI-f97316?style=flat-square" alt="Rust + GPUI" />
     <img src="https://img.shields.io/badge/UI-English%20%2F%20Deutsch-22c55e?style=flat-square" alt="EN / DE" />
@@ -24,8 +24,8 @@
 
 **Val's Video Player** — a player for YouTube — turns your favorite YouTube playlists, custom video collections, music mixes, and 24/7 live streams into a clean, dedicated desktop library. No cluttered browser tabs, no algorithmic rabbit holes, and no YouTube account required — just your curated playlists, your folders, and seamless playback right where you left off.
 
-> **⚡ 100% Vibecoded**  
-> Every single line of this project — from the native Rust & GPUI interface, animations, and WebView2 player bridge to the custom icons and multilingual Windows installer — was **100% vibecoded** through iterative AI-assisted development.
+> **⚡ Vibecoded**  
+> This project — from the native Rust & GPUI interface, animations, and WebView2 player bridge to the custom icons and multilingual Windows installer — was **vibecoded** through iterative AI-assisted development.
 
 ---
 

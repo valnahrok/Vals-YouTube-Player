@@ -21,7 +21,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::*, px,
 };
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const VIDEO_CARD_WIDTH: f32 = 282.0;
@@ -124,6 +124,64 @@ impl Render for DraggedVideoGhost {
     }
 }
 
+/// Resolves the anchored hover tooltip overlay for the Playlists Overview grid,
+/// delegating sidebar-rail tooltips to `sidebar::resolve_sidebar_rail_tooltip`.
+fn resolve_grid_tooltip_overlay(
+    app: &AppView,
+    lang: AppLanguage,
+) -> Option<(f32, f32, String, String)> {
+    if app.active_tooltip == Some(AppTooltipTarget::SidebarRail) {
+        return resolve_sidebar_rail_tooltip(app, app.grid_root_bounds.get());
+    }
+
+    let (root_b, btn) = (app.grid_root_bounds.get()?, app.grid_tooltip_btn_bounds?);
+    let is_card_folder = app.active_tooltip == Some(AppTooltipTarget::CardFolder);
+    let s = t(lang);
+    let (title, sub) = match app.active_tooltip {
+        Some(AppTooltipTarget::CardEdit) => (
+            s.playlists_tooltip_edit_title.to_string(),
+            s.playlists_tooltip_edit_sub.to_string(),
+        ),
+        Some(AppTooltipTarget::CardResetWatched) => (
+            s.playlists_tooltip_reset_title.to_string(),
+            s.playlists_tooltip_reset_sub.to_string(),
+        ),
+        Some(AppTooltipTarget::CardDelete) => (
+            s.playlists_tooltip_delete_title.to_string(),
+            s.playlists_tooltip_delete_sub.to_string(),
+        ),
+        Some(AppTooltipTarget::CardFolder) => app.active_tooltip_custom.clone()?,
+        _ => return None,
+    };
+
+    let root_x = f32::from(root_b.origin.x);
+    let root_y = f32::from(root_b.origin.y);
+    let root_w = f32::from(root_b.size.width);
+    let root_h = f32::from(root_b.size.height);
+
+    let btn_left = f32::from(btn.origin.x) - root_x;
+    let btn_top = f32::from(btn.origin.y) - root_y;
+    let btn_bottom = btn_top + f32::from(btn.size.height);
+    let btn_center_x = btn_left + f32::from(btn.size.width) * 0.5;
+    let est_h = if sub.is_empty() { 32.0_f32 } else { 50.0_f32 };
+
+    if is_card_folder {
+        // Anchor directly ABOVE the folder icon so the tooltip stays cleanly inside the card cover
+        let left = btn_left.clamp(12.0, (root_w - 180.0).max(12.0));
+        let top = (btn_top - est_h - 6.0).max(10.0);
+        Some((left, top, title, sub))
+    } else {
+        let est_w = 240.0_f32;
+        let left = (btn_center_x - est_w * 0.5).clamp(12.0, (root_w - est_w - 12.0).max(12.0));
+        let top = if root_h - btn_bottom >= est_h + 14.0 {
+            btn_bottom + 8.0
+        } else {
+            (btn_top - est_h - 8.0).max(12.0)
+        };
+        Some((left, top, title, sub))
+    }
+}
+
 /// Central View 1: Collapsible Folders Sidebar + sortable & drag-and-drop reorderable Playlist Card Grid.
 pub fn render_playlists_grid_view(
     app: &AppView,
@@ -144,14 +202,19 @@ pub fn render_playlists_grid_view(
     let active_folder_id = app
         .selected_folder_id
         .as_deref()
-        .filter(|fid| app.library.folder_exists(fid))
-        .map(|fid| fid.to_string());
-    let ordered_indices: Vec<usize> = if let Some(fid) = active_folder_id.as_deref() {
+        .filter(|fid| app.library.folder_exists(fid));
+    let ordered_indices: Vec<usize> = if let Some(fid) = active_folder_id {
         // Custom folders always use manual Drag & Drop order without sort/filter controls
         (0..app.library.playlists.len())
             .filter(|&idx| app.library.playlists[idx].folder_id.as_deref() == Some(fid))
             .collect()
     } else {
+        // Pre-index valid folder IDs once in O(F) so `NoFolder` filtering is O(1) per playlist
+        let valid_folders: HashSet<&str> = if source_filter == PlaylistSourceFilter::NoFolder {
+            app.library.folders.iter().map(|f| f.id.as_str()).collect()
+        } else {
+            HashSet::new()
+        };
         app.library
             .ordered_playlist_indices()
             .into_iter()
@@ -164,7 +227,7 @@ pub fn render_playlists_grid_view(
                     PlaylistSourceFilter::NoFolder => pl
                         .folder_id
                         .as_deref()
-                        .map(|fid| !app.library.folder_exists(fid))
+                        .map(|fid| !valid_folders.contains(fid))
                         .unwrap_or(true),
                 }
             })
@@ -191,72 +254,7 @@ pub fn render_playlists_grid_view(
     let controls_bar_w = grid_cols as f32 * PLAYLIST_CARD_WIDTH
         + grid_cols.saturating_sub(1) as f32 * PLAYLIST_GRID_GAP;
 
-    // Resolve anchored hover tooltip for Playlist Cards AND Collapsed Discord-style Sidebar Rail
-    let grid_tooltip_overlay: Option<(f32, f32, String, String)> =
-        if let (Some(root_b), Some(btn)) =
-            (app.grid_root_bounds.get(), app.grid_tooltip_btn_bounds)
-        {
-            let is_rail = app.active_tooltip == Some(AppTooltipTarget::SidebarRail);
-            let is_card_folder = app.active_tooltip == Some(AppTooltipTarget::CardFolder);
-            let s = t(lang);
-            let target_info: Option<(String, String)> = match app.active_tooltip {
-                Some(AppTooltipTarget::CardEdit) => Some((
-                    s.playlists_tooltip_edit_title.to_string(),
-                    s.playlists_tooltip_edit_sub.to_string(),
-                )),
-                Some(AppTooltipTarget::CardResetWatched) => Some((
-                    s.playlists_tooltip_reset_title.to_string(),
-                    s.playlists_tooltip_reset_sub.to_string(),
-                )),
-                Some(AppTooltipTarget::CardDelete) => Some((
-                    s.playlists_tooltip_delete_title.to_string(),
-                    s.playlists_tooltip_delete_sub.to_string(),
-                )),
-                Some(AppTooltipTarget::CardFolder) | Some(AppTooltipTarget::SidebarRail) => {
-                    app.active_tooltip_custom.clone()
-                }
-                _ => None,
-            };
-
-            target_info.map(|(title, sub)| {
-                let root_x = f32::from(root_b.origin.x);
-                let root_y = f32::from(root_b.origin.y);
-                let root_w = f32::from(root_b.size.width);
-                let root_h = f32::from(root_b.size.height);
-
-                let btn_left = f32::from(btn.origin.x) - root_x;
-                let btn_right = btn_left + f32::from(btn.size.width);
-                let btn_top = f32::from(btn.origin.y) - root_y;
-                let btn_bottom = btn_top + f32::from(btn.size.height);
-                let btn_center_x = btn_left + f32::from(btn.size.width) * 0.5;
-                let btn_center_y = btn_top + f32::from(btn.size.height) * 0.5;
-
-                let est_h = if sub.is_empty() { 32.0_f32 } else { 50.0_f32 };
-                if is_rail {
-                    let left = (btn_right + 10.0).min((root_w - 220.0).max(12.0));
-                    let top = (btn_center_y - est_h * 0.5)
-                        .clamp(10.0, (root_h - est_h - 10.0).max(10.0));
-                    (left, top, title, sub)
-                } else if is_card_folder {
-                    // Anchor directly ABOVE the folder icon so the tooltip stays cleanly inside the card cover
-                    let left = btn_left.clamp(12.0, (root_w - 180.0).max(12.0));
-                    let top = (btn_top - est_h - 6.0).max(10.0);
-                    (left, top, title, sub)
-                } else {
-                    let est_w = 240.0_f32;
-                    let left = (btn_center_x - est_w * 0.5)
-                        .clamp(12.0, (root_w - est_w - 12.0).max(12.0));
-                    let top = if root_h - btn_bottom >= est_h + 14.0 {
-                        btn_bottom + 8.0
-                    } else {
-                        (btn_top - est_h - 8.0).max(12.0)
-                    };
-                    (left, top, title, sub)
-                }
-            })
-        } else {
-            None
-        };
+    let grid_tooltip_overlay = resolve_grid_tooltip_overlay(app, lang);
 
     div()
         .relative()

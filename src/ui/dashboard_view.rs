@@ -15,6 +15,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, canvas, div, img, prelude::*, px,
 };
 
+/// Formats watch time in localized units (e.g. `"42 Sek."`, `"1 Std. 15 Min."`, `"0 Min."`).
 fn format_watch_duration(secs: u64, lang: AppLanguage) -> String {
     let s = t(lang);
     if secs == 0 {
@@ -26,6 +27,7 @@ fn format_watch_duration(secs: u64, lang: AppLanguage) -> String {
     format_duration_hours_minutes_in(secs, lang)
 }
 
+/// Compact language-neutral duration badge used inside activity chart bars and history rows.
 fn format_short_duration(secs: u64) -> String {
     if secs == 0 {
         return "0m".to_string();
@@ -47,6 +49,8 @@ fn format_short_duration(secs: u64) -> String {
     }
 }
 
+/// Builds the localized time-of-day Dashboard greeting (`04:00–10:59` morning,
+/// `11:00–17:59` afternoon, `18:00–03:59` evening).
 fn greeting_text(hour: u32, user_name: &str, lang: AppLanguage) -> String {
     let trimmed = user_name.trim();
     let s = t(lang);
@@ -62,22 +66,29 @@ fn greeting_text(hour: u32, user_name: &str, lang: AppLanguage) -> String {
     }
 }
 
+/// Home Dashboard screen: personalized greeting hero, KPI cards, multi-range activity chart,
+/// top channels, and chronological watch history (capped at the 15 most recent entries).
 pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl IntoElement {
     let lang = app.lang();
     let s = t(lang);
     let stats = &app.dashboard_stats;
     let range = app.dashboard_range;
-    let user_name = app.library.user_name.trim().to_string();
+    let user_name = app.library.user_name.trim();
     let has_name = !user_name.is_empty();
-    let greeting = greeting_text(stats.local_hour, &user_name, lang);
+    let greeting = greeting_text(stats.local_hour, user_name, lang);
 
-    // Aggregate library overview counts for KPI context
+    // Count watched non-live videos directly without computing full `PlaylistStats` per playlist
     let total_playlists = app.library.playlists.len();
     let library_watched_videos: u64 = app
         .library
         .playlists
         .iter()
-        .map(|p| p.stats().watched as u64)
+        .map(|p| {
+            p.videos
+                .iter()
+                .filter(|v| !v.is_live_stream() && v.watched)
+                .count() as u64
+        })
         .sum();
     let displayed_watched = stats.total_videos_completed.max(library_watched_videos);
 
@@ -122,10 +133,8 @@ pub fn render_dashboard_view(app: &AppView, cx: &mut Context<AppView>) -> impl I
         .chart_buckets
         .iter()
         .max_by_key(|b| b.watch_seconds)
-        .filter(|b| b.watch_seconds > 0)
-        .cloned();
+        .filter(|b| b.watch_seconds > 0);
     let max_bucket_secs = peak_bucket
-        .as_ref()
         .map(|b| b.watch_seconds)
         .unwrap_or(0)
         .max(1);

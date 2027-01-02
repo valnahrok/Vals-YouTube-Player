@@ -238,6 +238,14 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.3",
+      "name": "Val's Video Player v1.2.3",
+      "date": "2027-01-02",
+      "items": [
+        "Flüssigere Oberfläche & Performance-Feinschliff: Seitenleiste, Playlist-Filter und Dashboard arbeiten jetzt noch ressourcenschonender und reaktionsschneller — besonders bei großen Bibliotheken."
+      ]
+    },
+    {
       "tag": "v1.2.2",
       "name": "Val's Video Player v1.2.2",
       "date": "2027-01-02",
@@ -272,15 +280,6 @@
       "items": [
         "Unsichtbare Updates im Hintergrund: Nach deiner Bestätigung laufen Updates jetzt komplett still im Hintergrund durch — ganz ohne Installationsfenster — und starten die App danach automatisch neu.",
         "Abgeschlossene Playlisten sofort erkannt: Komplett geschaute Playlisten (100 %) werden in der Übersicht ab sofort direkt abgedunkelt mit grünem Häkchen angezeigt statt als „Zuletzt Angeschaut“."
-      ]
-    },
-    {
-      "tag": "v1.1.1",
-      "name": "Val's Video Player v1.1.1",
-      "date": "2026-12-31",
-      "items": [
-        "Update-Hinweis besser sichtbar: Neue Updates werden ab sofort gut sichtbar mittig oben unter der Titelleiste angezeigt.",
-        "Aufgeräumtes Update-Fenster: Überflüssige Hinweise wurden entfernt und die Buttons schließen jetzt sauber mit dem Textbereich ab."
       ]
     }
   ]

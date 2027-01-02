@@ -123,28 +123,41 @@ impl Render for DraggedFolderGhost {
     }
 }
 
+/// Builds a 1–2 uppercase-letter monogram for a collapsed sidebar folder tile
+/// using a single pass with zero intermediate `Vec` allocations.
 fn folder_monogram(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let chars: Vec<char> = if words.len() >= 2 {
-        words
-            .iter()
-            .take(2)
-            .filter_map(|w| {
-                w.chars()
+    let mut words = name.split_whitespace();
+    let mut out = String::with_capacity(4);
+
+    if let Some(first) = words.next() {
+        if let Some(second) = words.next() {
+            for word in [first, second] {
+                if let Some(ch) = word
+                    .chars()
                     .find(|c| c.is_alphanumeric())
-                    .or_else(|| w.chars().next())
-            })
-            .collect()
-    } else {
-        name.trim().chars().take(2).collect()
-    };
-    let s: String = chars.into_iter().flat_map(|c| c.to_uppercase()).collect();
-    if s.is_empty() { "?".to_string() } else { s }
+                    .or_else(|| word.chars().next())
+                {
+                    out.extend(ch.to_uppercase());
+                }
+            }
+        } else {
+            for ch in first.chars().take(2) {
+                out.extend(ch.to_uppercase());
+            }
+        }
+    }
+
+    if out.is_empty() {
+        out.push('?');
+    }
+    out
 }
 
+/// Borrowed snapshot passed to both the collapsed rail and expanded sidebar panels,
+/// avoiding redundant `String` clones during cross-fade frames.
 struct SidebarRenderData<'a> {
     is_dashboard: bool,
-    folders: &'a [(String, String, usize)],
+    folders: &'a [(&'a str, &'a str, usize)],
     total_playlists: usize,
     selected_folder_id: Option<&'a str>,
     drag_folder_target: &'a Option<Option<String>>,
@@ -159,7 +172,7 @@ struct SidebarRenderData<'a> {
     attach_scroll: bool,
 }
 
-/// Collapsible Left Sidebar shared across Playlists Overview and Playlist Detail.
+/// Collapsible Left Sidebar shared across Dashboard, Playlists Overview, and Playlist Detail.
 /// Smoothly animates between Expanded (248px) and Collapsed Discord-style Rail (64px)
 /// with synchronized Back button expand/collapse animation and identical 40px footer button heights.
 pub fn render_folders_sidebar(
@@ -173,10 +186,8 @@ pub fn render_folders_sidebar(
     let back_btn_origin_id = app
         .back_btn_origin_folder_id
         .as_deref()
-        .filter(|fid| app.library.folder_exists(fid))
-        .map(|fid| fid.to_string());
+        .filter(|fid| app.library.folder_exists(fid));
     let playlist_action_t = app.playlist_action_btn_anim_t().clamp(0.0, 1.0);
-    let playlist_action = app.sidebar_playlist_action.clone();
     let playlist_action_clickable =
         app.screen == Screen::PlaylistDetail && app.selected_playlist().is_some();
     let is_syncing = app.busy_label.is_some();
@@ -185,26 +196,23 @@ pub fn render_folders_sidebar(
     let selected_folder_id = app
         .selected_folder_id
         .as_deref()
-        .filter(|fid| app.library.folder_exists(fid))
-        .map(|fid| fid.to_string());
-    let drag_folder_target = app.sidebar_drag_folder_target.clone();
-    let reorder_target = app.folder_drag_target.clone();
+        .filter(|fid| app.library.folder_exists(fid));
 
-    // Single O(P) pass to compute playlist counts for every folder
+    // Single O(P) pass to compute playlist counts for every folder without cloning IDs or names
     let mut folder_counts: HashMap<&str, usize> = HashMap::with_capacity(app.library.folders.len());
     for pl in &app.library.playlists {
         if let Some(fid) = pl.folder_id.as_deref() {
             *folder_counts.entry(fid).or_insert(0) += 1;
         }
     }
-    let folders: Vec<(String, String, usize)> = app
+    let folders: Vec<(&str, &str, usize)> = app
         .library
         .folders
         .iter()
         .map(|f| {
             (
-                f.id.clone(),
-                f.name.clone(),
+                f.id.as_str(),
+                f.name.as_str(),
                 folder_counts.get(f.id.as_str()).copied().unwrap_or(0),
             )
         })
@@ -214,14 +222,14 @@ pub fn render_folders_sidebar(
         is_dashboard: app.screen == Screen::Dashboard,
         folders: &folders,
         total_playlists,
-        selected_folder_id: selected_folder_id.as_deref(),
-        drag_folder_target: &drag_folder_target,
-        reorder_target: &reorder_target,
+        selected_folder_id,
+        drag_folder_target: &app.sidebar_drag_folder_target,
+        reorder_target: &app.folder_drag_target,
         back_btn_t,
-        back_btn_origin_id: back_btn_origin_id.as_deref(),
+        back_btn_origin_id,
         back_btn_clickable,
         playlist_action_t,
-        playlist_action: playlist_action.as_ref(),
+        playlist_action: app.sidebar_playlist_action.as_ref(),
         playlist_action_clickable,
         is_syncing,
         attach_scroll,
@@ -681,31 +689,32 @@ fn render_collapsed_sidebar_rail(
                         .bg(Theme::border_subtle()),
                 )
                 // Custom Folder Tiles (draggable to reorder + drop target for playlists)
-                .children(data.folders.iter().map(|(fid, fname, fcount)| {
-                    let is_active =
-                        !data.is_dashboard && data.selected_folder_id == Some(fid.as_str());
-                    let is_back_host =
-                        show_back_btn && data.back_btn_origin_id == Some(fid.as_str());
-                    let is_pl_drop = data.drag_folder_target.as_ref() == Some(&Some(fid.clone()));
+                .children(data.folders.iter().map(|&(fid, fname, fcount)| {
+                    let is_active = !data.is_dashboard && data.selected_folder_id == Some(fid);
+                    let is_back_host = show_back_btn && data.back_btn_origin_id == Some(fid);
+                    let is_pl_drop = matches!(
+                        data.drag_folder_target,
+                        Some(Some(target)) if target.as_str() == fid
+                    );
                     let folder_drop_side = data.reorder_target.as_ref().and_then(|(tid, side)| {
-                        if tid == fid { Some(*side) } else { None }
+                        if tid.as_str() == fid { Some(*side) } else { None }
                     });
                     let monogram = folder_monogram(fname);
-                    let count_sub = playlist_count_label(lang, *fcount);
-                    let fname_tt = fname.clone();
-                    let fid_select = fid.clone();
-                    let fid_pl_move = fid.clone();
-                    let fid_pl_drop = fid.clone();
-                    let fid_f_move = fid.clone();
-                    let fid_f_drop = fid.clone();
-                    let fid_drag_check = fid.clone();
+                    let count_sub = playlist_count_label(lang, fcount);
+                    let fname_tt = fname.to_string();
+                    let fid_select = fid.to_string();
+                    let fid_pl_move = fid.to_string();
+                    let fid_pl_drop = fid.to_string();
+                    let fid_f_move = fid.to_string();
+                    let fid_f_drop = fid.to_string();
+                    let fid_drag_check = fid.to_string();
                     let drag_payload = DraggedFolder {
-                        id: fid.clone(),
-                        name: fname.clone(),
+                        id: fid.to_string(),
+                        name: fname.to_string(),
                     };
                     let btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
                     let btn_bounds_hover = btn_bounds.clone();
-                    let fname_back = fname.clone();
+                    let fname_back = fname.to_string();
 
                     div()
                         .w_full()
@@ -1622,28 +1631,28 @@ fn render_expanded_sidebar_panel(
                     )
                 })
                 // Custom User Folders (freely reorderable via Drag & Drop + drop target for playlists)
-                .children(data.folders.iter().map(|(fid, fname, fcount)| {
-                    let is_active =
-                        !data.is_dashboard && data.selected_folder_id == Some(fid.as_str());
-                    let is_back_host =
-                        show_back_btn && data.back_btn_origin_id == Some(fid.as_str());
-                    let is_drop_hover =
-                        data.drag_folder_target.as_ref() == Some(&Some(fid.clone()));
+                .children(data.folders.iter().map(|&(fid, fname, fcount)| {
+                    let is_active = !data.is_dashboard && data.selected_folder_id == Some(fid);
+                    let is_back_host = show_back_btn && data.back_btn_origin_id == Some(fid);
+                    let is_drop_hover = matches!(
+                        data.drag_folder_target,
+                        Some(Some(target)) if target.as_str() == fid
+                    );
                     let folder_drop_side = data.reorder_target.as_ref().and_then(|(tid, side)| {
-                        if tid == fid { Some(*side) } else { None }
+                        if tid.as_str() == fid { Some(*side) } else { None }
                     });
                     let grp = SharedString::from(format!("grp-sb-folder-{}", fid));
-                    let fid_select = fid.clone();
-                    let fid_rename = fid.clone();
-                    let fid_del = fid.clone();
-                    let fid_move = fid.clone();
-                    let fid_drop = fid.clone();
-                    let fid_f_move = fid.clone();
-                    let fid_f_drop = fid.clone();
-                    let fid_drag_check = fid.clone();
+                    let fid_select = fid.to_string();
+                    let fid_rename = fid.to_string();
+                    let fid_del = fid.to_string();
+                    let fid_move = fid.to_string();
+                    let fid_drop = fid.to_string();
+                    let fid_f_move = fid.to_string();
+                    let fid_f_drop = fid.to_string();
+                    let fid_drag_check = fid.to_string();
                     let drag_payload = DraggedFolder {
-                        id: fid.clone(),
-                        name: fname.clone(),
+                        id: fid.to_string(),
+                        name: fname.to_string(),
                     };
 
                     div()
@@ -1832,7 +1841,7 @@ fn render_expanded_sidebar_panel(
                                                             Theme::text_secondary()
                                                         })
                                                         .truncate()
-                                                        .child(fname.clone()),
+                                                        .child(fname.to_string()),
                                                 ),
                                         )
                                         // Right side: Hover Rename/Delete controls + Count pill

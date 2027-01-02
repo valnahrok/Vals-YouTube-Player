@@ -11,23 +11,30 @@ use gpui::{
     px,
 };
 
+// --- Geometric Play <-> Pause Morph Helpers ---
+
+#[inline]
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
+#[inline]
 fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+#[inline]
 fn lerp_pt(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) {
     (lerp_f32(a.0, b.0, t), lerp_f32(a.1, b.1, t))
 }
 
+#[inline]
 fn pt_dist(a: (f32, f32), b: (f32, f32)) -> f32 {
     ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
 
+/// Steps from `from` toward `toward` by `dist` (clamped to 49% of the segment so adjacent corners never cross).
 fn pt_step_toward(from: (f32, f32), toward: (f32, f32), dist: f32) -> (f32, f32) {
     let len = pt_dist(from, toward);
     if len <= 1e-4 || dist <= 0.0 {
@@ -183,6 +190,7 @@ fn render_anchored_tooltip_box(title: &'static str, subtitle: &'static str) -> i
         )
 }
 
+/// Maps YouTube IFrame API quality identifiers (e.g. `"hd1080"`) to compact UI labels.
 fn format_quality_label(code: &str) -> &'static str {
     match code {
         "highres" => "4K+",
@@ -198,10 +206,13 @@ fn format_quality_label(code: &str) -> &'static str {
     }
 }
 
+/// Returns `true` for 720p and higher resolutions (highlighted with an HD badge in the quality menu).
 fn is_hd_quality(code: &str) -> bool {
     matches!(code, "highres" | "hd2160" | "hd1440" | "hd1080" | "hd720")
 }
 
+/// Main Video Player screen: embedded WebView2 video stage, collapsible playlist drawer,
+/// interactive GPUI seek bar (or LIVE status rail), and 65px native transport footer.
 pub fn render_player_view(app: &AppView, cx: &mut Context<AppView>) -> impl IntoElement {
     let lang = app.lang();
     let Some(pb) = app.playback.as_ref() else {

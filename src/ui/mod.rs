@@ -1490,15 +1490,24 @@ impl AppView {
         self.scroll_anim_seq = self.scroll_anim_seq.wrapping_add(1);
     }
 
+// --- Scrollbars & Drag Interactions ---
+
+    /// Returns the measured track bounds for the requested vertical custom scrollbar.
+    fn scrollbar_track_bounds(&self, target: ScrollbarTarget) -> Option<Bounds<Pixels>> {
+        match target {
+            ScrollbarTarget::Playlists => self.playlists_scrollbar_bounds.get(),
+            ScrollbarTarget::Detail => self.detail_scrollbar_bounds.get(),
+        }
+    }
+
     pub fn scrollbar_metrics(&self, target: ScrollbarTarget) -> Option<(f32, f32, f32, f32)> {
-        let (offset_y, max_scroll, viewport_h, track_bounds) = match target {
+        let (offset_y, max_scroll, viewport_h) = match target {
             ScrollbarTarget::Playlists => {
                 let h = &self.playlists_scroll_handle;
                 (
                     (-f32::from(h.offset().y)).max(0.0),
                     f32::from(h.max_offset().y).max(0.0),
                     f32::from(h.bounds().size.height).max(0.0),
-                    self.playlists_scrollbar_bounds.get(),
                 )
             }
             ScrollbarTarget::Detail => {
@@ -1508,7 +1517,6 @@ impl AppView {
                     (-f32::from(h.offset().y)).max(0.0),
                     f32::from(h.max_offset().y).max(0.0),
                     f32::from(h.bounds().size.height).max(0.0),
-                    self.detail_scrollbar_bounds.get(),
                 )
             }
         };
@@ -1516,7 +1524,8 @@ impl AppView {
         if max_scroll <= 1.0 {
             return None;
         }
-        let track_h = track_bounds
+        let track_h = self
+            .scrollbar_track_bounds(target)
             .map(|b| f32::from(b.size.height))
             .unwrap_or_else(|| (viewport_h - 12.0).max(0.0));
         if track_h <= 16.0 || viewport_h <= 16.0 {
@@ -1554,12 +1563,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         self.cancel_scroll_animation();
-        let track_bounds = match target {
-            ScrollbarTarget::Playlists => self.playlists_scrollbar_bounds.get(),
-            ScrollbarTarget::Detail => self.detail_scrollbar_bounds.get(),
-        };
         let (Some(bounds), Some((thumb_top, thumb_h, track_h, max_scroll))) =
-            (track_bounds, self.scrollbar_metrics(target))
+            (self.scrollbar_track_bounds(target), self.scrollbar_metrics(target))
         else {
             return;
         };
@@ -1620,13 +1625,10 @@ impl AppView {
         mouse_y: Pixels,
         cx: &mut Context<Self>,
     ) {
-        let track_bounds = match drag.target {
-            ScrollbarTarget::Playlists => self.playlists_scrollbar_bounds.get(),
-            ScrollbarTarget::Detail => self.detail_scrollbar_bounds.get(),
-        };
-        let (Some(bounds), Some((_, thumb_h, track_h, max_scroll))) =
-            (track_bounds, self.scrollbar_metrics(drag.target))
-        else {
+        let (Some(bounds), Some((_, thumb_h, track_h, max_scroll))) = (
+            self.scrollbar_track_bounds(drag.target),
+            self.scrollbar_metrics(drag.target),
+        ) else {
             return;
         };
         let max_thumb_top = (track_h - thumb_h).max(1.0);
@@ -2196,15 +2198,20 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn set_volume_from_mouse_x(&mut self, mouse_x: Pixels, save_now: bool, cx: &mut Context<Self>) {
-        let Some(bounds) = self.volume_slider_bounds.get() else {
-            return;
-        };
+    /// Maps a window-space X coordinate into a clamped `[0.0, 1.0]` ratio within `bounds`.
+    fn normalized_mouse_x(bounds: Option<Bounds<Pixels>>, mouse_x: Pixels) -> Option<f32> {
+        let bounds = bounds?;
         let width = f32::from(bounds.size.width);
         if width <= 1.0 {
-            return;
+            return None;
         }
-        let ratio = ((f32::from(mouse_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
+        Some(((f32::from(mouse_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0))
+    }
+
+    pub fn set_volume_from_mouse_x(&mut self, mouse_x: Pixels, save_now: bool, cx: &mut Context<Self>) {
+        let Some(ratio) = Self::normalized_mouse_x(self.volume_slider_bounds.get(), mouse_x) else {
+            return;
+        };
         let vol = (ratio * 100.0).round() as u8;
         self.set_volume(vol, save_now, cx);
     }
@@ -2260,14 +2267,12 @@ impl AppView {
     }
 
     pub fn update_seek_hover(&mut self, mouse_x: Pixels, cx: &mut Context<Self>) {
-        let Some(bounds) = self.seek_bar_bounds.get() else {
-            return;
-        };
-        let width = f32::from(bounds.size.width);
-        if width <= 1.0 || self.playback_duration <= 0.5 {
+        if self.playback_duration <= 0.5 {
             return;
         }
-        let ratio = ((f32::from(mouse_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
+        let Some(ratio) = Self::normalized_mouse_x(self.seek_bar_bounds.get(), mouse_x) else {
+            return;
+        };
         self.seek_hover_ratio = Some(ratio);
         self.sync_seek_preview_surface();
         cx.notify();
@@ -2282,14 +2287,12 @@ impl AppView {
     }
 
     pub fn seek_from_mouse_x(&mut self, mouse_x: Pixels, cx: &mut Context<Self>) {
-        let Some(bounds) = self.seek_bar_bounds.get() else {
-            return;
-        };
-        let width = f32::from(bounds.size.width);
-        if width <= 1.0 || self.playback_duration <= 0.5 {
+        if self.playback_duration <= 0.5 {
             return;
         }
-        let ratio = ((f32::from(mouse_x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
+        let Some(ratio) = Self::normalized_mouse_x(self.seek_bar_bounds.get(), mouse_x) else {
+            return;
+        };
         self.seek_hover_ratio = Some(ratio);
         let target = ratio as f64 * self.playback_duration;
         self.seek_to(target, cx);

@@ -238,6 +238,14 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.3",
+      "name": "Val's Video Player v1.2.3",
+      "date": "2027-01-02",
+      "items": [
+        "Smoother UI & Performance Polish: The sidebar, playlist filters, and Dashboard now run even more efficiently and responsively, especially with larger libraries."
+      ]
+    },
+    {
       "tag": "v1.2.2",
       "name": "Val's Video Player v1.2.2",
       "date": "2027-01-02",
@@ -272,15 +280,6 @@
       "items": [
         "Invisible Background Updates: After you confirm an update, it now installs quietly in the background with no installer window and automatically reopens the app when done.",
         "Completed Playlists Marked Right Away: Playlists watched to 100% now immediately show the dimmed completed look with a green checkmark instead of staying labeled \"Recently Watched\"."
-      ]
-    },
-    {
-      "tag": "v1.1.1",
-      "name": "Val's Video Player v1.1.1",
-      "date": "2026-12-31",
-      "items": [
-        "More Visible Update Notice: Available updates now appear front and center right below the title bar.",
-        "Cleaner Update Window: Removed extra clutter and aligned the action buttons neatly with the release notes box."
       ]
     }
   ]
