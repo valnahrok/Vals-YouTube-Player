@@ -242,15 +242,23 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.1",
+      "name": "Val's Video Player v1.2.1",
+      "date": "2027-01-02",
+      "items": [
+        "Clearer In-App Patch Notes: Rewrote the in-app update history in plain, user-friendly language without technical jargon."
+      ]
+    },
+    {
       "tag": "v1.2.0",
       "name": "Val's Video Player v1.2.0",
       "date": "2027-01-01",
       "items": [
-        "Rebranded to Val's Video Player (VVP): Now that the project is publicly released, the app name, executable (VVP.exe), and installation/data directories were adjusted for trademark and legal safety to avoid using \"YouTube\" in the product name. Existing databases and folders are migrated automatically during the update without data loss.",
-        "New Options Modal (General / Update / Info): Replaces the titlebar DE/EN toggle with a centered settings modal (automatically hidden while watching a video) featuring a language selector, manual update check, localized patch notes, and an Info tab.",
-        "3 Bundled Themes: Switch between Default (Midnight Indigo), Light (Daylight Studio), and Slate (Discord-inspired dark palette) in General settings — including full theming of fullscreen player overlay pills.",
-        "Centralized JSON Locales & Refined Greeting: All UI copy and patch notes now load from structured locale JSON files, and the Dashboard greeting transitions directly from \"Good evening\" to \"Good morning\" at 04:00.",
-        "Performance & Security Refactor: Fast-path SQLite saves for settings-only changes, zero-allocation thumbnail header validation, stricter updater redirect and filename checks, and fixed stale WebView2 temp-folder cleanup."
+        "New Name — Val's Video Player: Now that the app is publicly available, the name was adjusted for legal and trademark reasons so \"YouTube\" is no longer part of the product name. All your playlists, folders, and settings are carried over automatically.",
+        "New Options Menu: Access General settings, Updates, and Info directly from the top bar (automatically hidden while watching a video).",
+        "3 Built-In Themes: Choose between Default (Dark), Light, and Slate (Discord-inspired dark look) in General settings — fullscreen player overlays automatically match your theme too.",
+        "Refined Greeting: The Dashboard greeting now switches directly from \"Good evening\" to \"Good morning\" starting at 04:00.",
+        "Faster & Cleaner Under the Hood: Settings save noticeably faster, thumbnails load more efficiently, and leftover temporary files are cleaned up reliably."
       ]
     },
     {
@@ -258,8 +266,8 @@
       "name": "Val's Video Player v1.1.2",
       "date": "2027-01-01",
       "items": [
-        "Completely Silent Auto-Updater (/VERYSILENT): In-app updates now install silently in the background with no installer progress window after UAC approval and automatically relaunch the app.",
-        "Completed Playlists Marked Immediately: Playlists watched to 100% now immediately switch to the dimmed completed state with the green checkmark badge instead of remaining flagged as \"Recently Watched\"."
+        "Invisible Background Updates: After you confirm an update, it now installs quietly in the background with no installer window and automatically reopens the app when done.",
+        "Completed Playlists Marked Right Away: Playlists watched to 100% now immediately show the dimmed completed look with a green checkmark instead of staying labeled \"Recently Watched\"."
       ]
     },
     {
@@ -267,8 +275,8 @@
       "name": "Val's Video Player v1.1.1",
       "date": "2026-12-31",
       "items": [
-        "Improved Update Visibility: The update banner now appears centered right below the titlebar for immediate visibility.",
-        "Cleaner Update Modal: Removed the extra hint text next to the action buttons and aligned the buttons flush with the release notes box."
+        "More Visible Update Notice: Available updates now appear front and center right below the title bar.",
+        "Cleaner Update Window: Removed extra clutter and aligned the action buttons neatly with the release notes box."
       ]
     },
     {
@@ -276,21 +284,11 @@
       "name": "Val's Video Player v1.1.0",
       "date": "2026-12-31",
       "items": [
-        "New Dashboard Home Screen: Time-of-day personal greeting with a customizable display name and quick \"Continue watching\" button.",
-        "Watch Statistics & Activity Chart: Track your last 7 days, total watch time, watched videos, current streak, top channels, and activity chart across 7 days, 30 days, 12 months, and years.",
-        "Chronological Watch History: Displays your 15 most recently watched videos with timestamps, watch duration, one-click playback resume, and individual or full history clearing.",
-        "SQLite Database Backend: Fast local storage (vytp.db in WAL mode) with automatic migration from existing library.json libraries.",
-        "UI & Updater Improvements: Version badge right in the titlebar and consistent icon shapes in the collapsed sidebar rail."
-      ]
-    },
-    {
-      "tag": "v1.0.5",
-      "name": "Val's Video Player v1.0.5",
-      "date": "2026-12-31",
-      "items": [
-        "Automatic In-App Updates: Checks GitHub Releases automatically in the background for newer versions.",
-        "Discreet Update Banner & Release Notes: Shows a compact, dismissible banner with a scrollable Release Notes view.",
-        "Verified Silent Install & Auto-Restart: Verifies the installer's SHA-256 checksum, runs Inno Setup silently, preserves all playlists and settings, and automatically restarts the updated app."
+        "New Dashboard Home Screen: Greets you based on the time of day with your chosen display name and lets you jump right back into your last video.",
+        "Personal Stats & Activity Chart: Track your watch time over the last 7 days and all time, completed videos, your current streak, and top channels — with charts for 7 days, 30 days, 12 months, and years.",
+        "Watch History: Lists your last 15 watched videos with time and duration — resume with one click, remove individual entries, or clear the list anytime.",
+        "Faster Local Storage: Your library and watch history now save faster and more reliably on your PC, with existing data carried over automatically.",
+        "Interface Polish: Your current app version is now shown right in the title bar, and icons in the collapsed sidebar keep a consistent shape."
       ]
     }
   ]

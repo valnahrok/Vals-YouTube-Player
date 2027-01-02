@@ -242,15 +242,23 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.1",
+      "name": "Val's Video Player v1.2.1",
+      "date": "2027-01-02",
+      "items": [
+        "Verständlichere In-App-Patchnotes: Alle Änderungsübersichten im Update-Tab wurden überarbeitet und klar sowie ohne Fachjargon für alle Nutzer formuliert."
+      ]
+    },
+    {
       "tag": "v1.2.0",
       "name": "Val's Video Player v1.2.0",
       "date": "2027-01-01",
       "items": [
-        "Namensanpassung auf Val's Video Player (VVP): Da das Projekt nun öffentlich verfügbar ist, wurden App-Name, Programmdatei (VVP.exe) und Installations-/Datenordner aus marken- und rechtlichen Gründen angepasst, um „YouTube“ nicht mehr im Produktnamen zu verwenden. Bestehende Datenbanken und Ordner werden beim Update automatisch und verlustfrei migriert.",
-        "Neues Options-Menü (Allgemein / Update / Info): Ersetzt den bisherigen DE/EN-Schalter in der Titlebar durch ein zentriertes Einstellungs-Modal (im Video-Player automatisch ausgeblendet) mit Sprachauswahl, manueller Update-Prüfung, lokalisierten Patchnotes und Info-Tab.",
-        "3 integrierte Themes: Wähle im Allgemein-Tab zwischen Standard (Midnight Indigo), Hell (Daylight Studio) und Slate (Discord-inspiriertes Dark Theme) — inklusive voller Unterstützung der Vollbild-Overlay-Pills.",
-        "Zentrale Sprachdateien & verbesserte Begrüßung: Alle Texte und Patchnotes werden nun sauber aus JSON-Sprachdateien geladen; die Dashboard-Begrüßung wechselt nun um 04:00 Uhr direkt von „Guten Abend“ auf „Guten Morgen“.",
-        "Performance- & Sicherheits-Refactor: Deutlich schnellere Einstellungs-Speicherungen in SQLite (überspringt unnötiges Neuschreiben des Katalogs), leichtere Thumbnail-Validierung, verschärfte Updater-Redirect-/Dateinamen-Prüfung und behobenes Aufräumen alter WebView2-Temp-Ordner."
+        "Neuer Name — Val's Video Player: Da die App nun öffentlich verfügbar ist, wurde der Name aus rechtlichen Gründen angepasst, damit „YouTube“ nicht mehr im Produktnamen steht. Alle deine Playlisten, Ordner und Einstellungen werden beim Update automatisch übernommen.",
+        "Neues Einstellungs-Menü: Oben in der Leiste findest du jetzt die Optionen mit den Bereichen Allgemein, Update und Info (während der Videowiedergabe automatisch ausgeblendet).",
+        "3 neue Designs (Themes): Wähle in den Einstellungen zwischen Standard (Dunkel), Hell und Slate (dunkles Discord-Design) — auch die Vollbild-Einblendungen passen sich jetzt direkt deinem Design an.",
+        "Verbesserte Begrüßung: Die Begrüßung auf dem Dashboard wechselt ab 04:00 Uhr morgens direkt von „Guten Abend“ auf „Guten Morgen“.",
+        "Schneller & aufgeräumter: Einstellungen speichern spürbar schneller, Vorschaubilder laden effizienter und alte temporäre Dateien werden wieder sauber entfernt."
       ]
     },
     {
@@ -258,8 +266,8 @@
       "name": "Val's Video Player v1.1.2",
       "date": "2027-01-01",
       "items": [
-        "Komplett stiller Auto-Updater (/VERYSILENT): In-App-Updates laufen nach der UAC-Freigabe nun vollständig unsichtbar im Hintergrund ohne Fortschrittsfenster durch und starten die App danach automatisch neu.",
-        "Abgeschlossene Playlisten sofort markiert: Vollständig geschaute Playlisten (100 %) zeigen in der Übersicht ab sofort direkt den abgedunkelten Zustand mit grünem Häkchen statt des „Zuletzt Angeschaut“-Indikators."
+        "Unsichtbare Updates im Hintergrund: Nach deiner Bestätigung laufen Updates jetzt komplett still im Hintergrund durch — ganz ohne Installationsfenster — und starten die App danach automatisch neu.",
+        "Abgeschlossene Playlisten sofort erkannt: Komplett geschaute Playlisten (100 %) werden in der Übersicht ab sofort direkt abgedunkelt mit grünem Häkchen angezeigt statt als „Zuletzt Angeschaut“."
       ]
     },
     {
@@ -267,8 +275,8 @@
       "name": "Val's Video Player v1.1.1",
       "date": "2026-12-31",
       "items": [
-        "Bessere Sichtbarkeit für Updates: Das Update-Banner erscheint ab sofort mittig oben direkt unter der Titlebar.",
-        "Aufgeräumtes Update-Modal: Der Hinweistext neben den Aktions-Buttons wurde entfernt und die Buttons schließen nun bündig mit dem Release-Notes-Feld ab."
+        "Update-Hinweis besser sichtbar: Neue Updates werden ab sofort gut sichtbar mittig oben unter der Titelleiste angezeigt.",
+        "Aufgeräumtes Update-Fenster: Überflüssige Hinweise wurden entfernt und die Buttons schließen jetzt sauber mit dem Textbereich ab."
       ]
     },
     {
@@ -276,21 +284,11 @@
       "name": "Val's Video Player v1.1.0",
       "date": "2026-12-31",
       "items": [
-        "Neues Dashboard als Startseite: Tageszeitabhängige persönliche Begrüßung mit frei wählbarem Anzeigenamen und „Weiter schauen“-Schnellstart.",
-        "Wiedergabe-Statistiken & Aktivitäts-Chart: Übersicht über die letzten 7 Tage, gesamte Wiedergabezeit, geschaute Videos, aktuelle Serie, Top-Kanäle sowie Balkendiagramm über 7 Tage, 30 Tage, 12 Monate und Jahre.",
-        "Chronologischer Verlauf (Watch History): Zeigt die letzten 15 geschauten Videos mit Zeitstempel, geschauter Dauer, 1-Klick-Wiedergabe sowie Entfernen einzelner Einträge oder komplettem Leeren.",
-        "Umstellung auf SQLite-Datenbank: Schnelle lokale Speicherung (vytp.db im WAL-Modus) mit automatischer Migration bestehender library.json-Daten.",
-        "UI- & Update-Verbesserungen: Versionsnummer direkt in der Titlebar und einheitliche Icon-Form in der eingeklappten Seitenleiste."
-      ]
-    },
-    {
-      "tag": "v1.0.5",
-      "name": "Val's Video Player v1.0.5",
-      "date": "2026-12-31",
-      "items": [
-        "Automatische In-App-Updates: Prüft im Hintergrund automatisch auf neue Versionen über GitHub Releases.",
-        "Dezentes Update-Banner & Release Notes: Zeigt ein kompaktes, wegklickbares Banner mit scrollbarer Release-Notes-Ansicht.",
-        "Verifizierte stille Installation & Neustart: Prüft die SHA-256-Prüfsumme des Installers, führt Inno Setup still aus, behält alle Playlisten und Einstellungen und startet die App automatisch neu."
+        "Neues Dashboard als Startseite: Begrüßt dich passend zur Tageszeit mit deinem Wunsch-Namen und bringt dich per Klick direkt zurück zu deinem letzten Video.",
+        "Persönliche Statistiken & Aktivitäts-Chart: Behalte deine Wiedergabezeit der letzten 7 Tage und insgesamt, geschaute Videos, deine aktuelle Serie und Top-Kanäle im Blick — mit Diagramm für 7 Tage, 30 Tage, 12 Monate und Jahre.",
+        "Verlauf (Watch History): Zeigt deine letzten 15 geschauten Videos mit Uhrzeit und Dauer — per Klick direkt wieder abspielbar, einzeln entfernbar oder komplett leerbar.",
+        "Schnellere lokale Speicherung: Deine Bibliothek und dein Verlauf werden jetzt deutlich schneller und zuverlässiger auf deinem PC gespeichert; bestehende Daten werden automatisch übernommen.",
+        "Feinschliff an der Oberfläche: Die aktuelle Versionsnummer steht jetzt direkt in der Titelleiste und die Symbole in der eingeklappten Seitenleiste haben eine einheitliche Form."
       ]
     }
   ]
