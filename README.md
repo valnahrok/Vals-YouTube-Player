@@ -10,6 +10,7 @@
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square" alt="Windows x64" />
     <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20GPUI-f97316?style=flat-square" alt="Rust + GPUI" />
     <img src="https://img.shields.io/badge/UI-English%20%2F%20Deutsch-22c55e?style=flat-square" alt="EN / DE" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3b82f6?style=flat-square" alt="License: MIT" /></a>
   </p>
 </div>
 
@@ -78,6 +79,12 @@
 - **Database:** SQLite (`rusqlite`, WAL mode)
 - **Video Engine:** Microsoft Edge WebView2 (`webview2-com` / `windows`)
 - **Installer:** Inno Setup 6 (Native Windows x64 installer & uninstaller with automatic EN/DE detection and in-app updates)
+
+---
+
+## 📄 License
+
+This project is open source and licensed under the [MIT License](LICENSE).
 
 ---
 
