@@ -47,6 +47,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 const IDLE_PAUSE_RETURN_SECS: u64 = 10 * 60;
@@ -333,6 +334,7 @@ pub struct AppView {
     pub update_available: Option<UpdateReleaseInfo>,
     pub update_banner_dismissed: bool,
     pub update_downloading: bool,
+    pub update_download_progress: f32,
     pub update_error: Option<String>,
     pub update_check_state: AppUpdateCheckState,
     pub update_notes_scroll_handle: ScrollHandle,
@@ -494,6 +496,7 @@ impl AppView {
             update_available: None,
             update_banner_dismissed: false,
             update_downloading: false,
+            update_download_progress: 0.0,
             update_error: None,
             update_check_state: AppUpdateCheckState::Idle,
             update_notes_scroll_handle: ScrollHandle::new(),
@@ -3071,19 +3074,56 @@ impl AppView {
         };
 
         self.update_downloading = true;
+        self.update_download_progress = 0.03;
         self.update_error = None;
         cx.notify();
+
+        let progress_permille = Arc::new(AtomicU16::new(30));
+        let poll_progress = Arc::clone(&progress_permille);
+        let bg_progress = Arc::clone(&progress_permille);
+
+        // Lightweight UI ticker that syncs live download progress into GPUI while active (0 CPU once finished)
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let next = (poll_progress.load(Ordering::Relaxed).min(1000) as f32) / 1000.0;
+                let keep_running = weak
+                    .update(cx, |this, cx| {
+                        if !this.update_downloading {
+                            return false;
+                        }
+                        if (next - this.update_download_progress).abs() >= 0.004 {
+                            this.update_download_progress = next;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
 
         cx.spawn(async move |weak, cx| {
             let download_res = cx
                 .background_executor()
-                .spawn(async move { download_and_verify_installer(&info) })
+                .spawn(async move {
+                    download_and_verify_installer(&info, move |p| {
+                        let permille = (p.clamp(0.0, 1.0) * 1000.0).round() as u16;
+                        bg_progress.store(permille, Ordering::Relaxed);
+                    })
+                })
                 .await;
 
             let _ = weak.update(cx, |this, cx| {
                 let lang = this.lang();
                 match download_res {
                     Ok(installer_path) => {
+                        this.update_download_progress = 1.0;
                         match launch_silent_installer(&installer_path) {
                             Ok(()) => {
                                 // Flush library and close WebView2 cleanly before exiting so Inno Setup
@@ -3100,6 +3140,7 @@ impl AppView {
                                     let _ = std::fs::remove_dir_all(parent);
                                 }
                                 this.update_downloading = false;
+                                this.update_download_progress = 0.0;
                                 this.update_error = Some(t(lang).updater_uac_cancelled.to_string());
                                 cx.notify();
                             }
@@ -3107,6 +3148,7 @@ impl AppView {
                     }
                     Err(err) => {
                         this.update_downloading = false;
+                        this.update_download_progress = 0.0;
                         this.update_error = Some(update_failed_label(lang, &err.to_string()));
                         cx.notify();
                     }
@@ -3684,9 +3726,16 @@ impl Render for AppView {
                 Screen::Dashboard | Screen::Playlists | Screen::PlaylistDetail
             )
         {
-            self.update_available
-                .as_ref()
-                .map(|info| render_update_banner(info, self.update_downloading, self.update_error.as_deref(), lang, cx))
+            self.update_available.as_ref().map(|info| {
+                render_update_banner(
+                    info,
+                    self.update_downloading,
+                    self.update_download_progress,
+                    self.update_error.as_deref(),
+                    lang,
+                    cx,
+                )
+            })
         } else {
             None
         };
@@ -3915,9 +3964,49 @@ impl Render for AppView {
     }
 }
 
+/// Compact, theme-aware progress bar shared by the floating update pill, the update notes modal,
+/// and the Options -> Update tab while an installer download is in flight.
+pub(crate) fn render_update_progress_bar(progress: f32, bar_width: Option<f32>) -> impl IntoElement {
+    let clamped = progress.clamp(0.03, 1.0);
+    let pct = (progress.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let track = div()
+        .h(px(6.0))
+        .rounded(px(999.0))
+        .bg(Theme::surface_subtle())
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(clamped))
+                .rounded(px(999.0))
+                .bg(Theme::primary_indigo()),
+        );
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .when(bar_width.is_none(), |d| d.w_full())
+        .child(match bar_width {
+            Some(w) => track.w(px(w)).flex_shrink_0(),
+            None => track.flex_1().min_w(px(80.0)),
+        })
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(34.0))
+                .text_right()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Theme::text_secondary())
+                .child(format!("{pct}%")),
+        )
+}
+
 fn render_update_banner(
     info: &UpdateReleaseInfo,
     downloading: bool,
+    download_progress: f32,
     error: Option<&str>,
     lang: AppLanguage,
     cx: &mut Context<AppView>,
@@ -3927,19 +4016,19 @@ fn render_update_banner(
     let size_label = format_bytes_mb(info.installer_size);
     let version_text = update_available_label(lang, &info.version);
     let sub_text = if let Some(err) = error {
-        err.to_string()
+        Some(err.to_string())
     } else if downloading {
-        s.updater_downloading_short.to_string()
+        None
     } else if let Some(line) = preview {
         if size_label.is_empty() {
-            line
+            Some(line)
         } else {
-            format!("{} • {}", line, size_label)
+            Some(format!("{} • {}", line, size_label))
         }
     } else if !size_label.is_empty() {
-        update_ready_size_label(lang, &size_label)
+        Some(update_ready_size_label(lang, &size_label))
     } else {
-        s.updater_ready.to_string()
+        Some(s.updater_ready.to_string())
     };
 
     div()
@@ -4006,19 +4095,29 @@ fn render_update_banner(
                                 .truncate()
                                 .child(version_text),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(if error.is_some() {
-                                    Theme::danger()
-                                } else {
-                                    Theme::text_secondary()
-                                })
-                                .truncate()
-                                .child(sub_text),
-                        ),
+                        .when_some(sub_text, |d, line| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(if error.is_some() {
+                                        Theme::danger()
+                                    } else {
+                                        Theme::text_secondary()
+                                    })
+                                    .truncate()
+                                    .child(line),
+                            )
+                        }),
                 )
-                .child(
+                .child(if downloading {
+                    div()
+                        .flex_shrink_0()
+                        .pl(px(4.0))
+                        .flex()
+                        .items_center()
+                        .child(render_update_progress_bar(download_progress, Some(136.0)))
+                        .into_any_element()
+                } else {
                     div()
                         .flex_shrink_0()
                         .flex()
@@ -4052,18 +4151,12 @@ fn render_update_banner(
                                 .px(px(12.0))
                                 .py(px(6.0))
                                 .rounded(px(8.0))
-                                .bg(if downloading {
-                                    Theme::primary_indigo_soft()
-                                } else {
-                                    Theme::primary_indigo()
-                                })
-                                .when(!downloading, |d| {
-                                    d.hover(|s| s.bg(Theme::primary_indigo_hover()))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.start_update_install(cx);
-                                        }))
-                                })
+                                .bg(Theme::primary_indigo())
+                                .hover(|s| s.bg(Theme::primary_indigo_hover()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_update_install(cx);
+                                }))
                                 .flex()
                                 .items_center()
                                 .gap(px(5.0))
@@ -4071,30 +4164,25 @@ fn render_update_banner(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(gpui::white())
                                 .child(icon("icons/download.svg", 12.0, gpui::white()))
-                                .child(if downloading {
-                                    s.common_downloading
-                                } else {
-                                    s.common_update
-                                }),
+                                .child(s.common_update),
                         )
-                        .when(!downloading, |d| {
-                            d.child(
-                                div()
-                                    .id("update-banner-dismiss-btn")
-                                    .size(px(26.0))
-                                    .rounded(px(7.0))
-                                    .hover(|s| s.bg(Theme::bg_surface_hover()))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.dismiss_update_banner(cx);
-                                    }))
-                                    .child(icon("icons/x.svg", 13.0, Theme::text_muted())),
-                            )
-                        }),
-                ),
+                        .child(
+                            div()
+                                .id("update-banner-dismiss-btn")
+                                .size(px(26.0))
+                                .rounded(px(7.0))
+                                .hover(|s| s.bg(Theme::bg_surface_hover()))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_update_banner(cx);
+                                }))
+                                .child(icon("icons/x.svg", 13.0, Theme::text_muted())),
+                        )
+                        .into_any_element()
+                }),
         )
 }
 

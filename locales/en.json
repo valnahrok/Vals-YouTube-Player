@@ -19,8 +19,6 @@
   "common_no_folder": "No folder",
   "common_later": "Later",
   "common_update": "Update",
-  "common_downloading": "Downloading...",
-  "common_installing": "Installing...",
   "common_unit_hour_short": "hr",
   "common_unit_min_short": "min",
   "common_unit_sec_short": "sec",
@@ -201,8 +199,6 @@
   "options_info_support_btn": "❤️ Support",
 
   "updater_available_tpl": "Update v{version} available",
-  "updater_downloading_short": "Downloading installer and verifying integrity...",
-  "updater_downloading_long": "Downloading update and verifying integrity... The app will restart automatically afterwards.",
   "updater_ready": "Ready for automatic installation",
   "updater_ready_size_tpl": "Ready for automatic installation ({size})",
   "updater_whats_new": "What's New (Release Notes)",
@@ -242,6 +238,14 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.2",
+      "name": "Val's Video Player v1.2.2",
+      "date": "2027-01-02",
+      "items": [
+        "Live Update Download Progress Bar: Starting an update now hides the action buttons in the update pill, release notes window, and Options tab and replaces them with a clean live progress bar."
+      ]
+    },
+    {
       "tag": "v1.2.1",
       "name": "Val's Video Player v1.2.1",
       "date": "2027-01-02",
@@ -277,18 +281,6 @@
       "items": [
         "More Visible Update Notice: Available updates now appear front and center right below the title bar.",
         "Cleaner Update Window: Removed extra clutter and aligned the action buttons neatly with the release notes box."
-      ]
-    },
-    {
-      "tag": "v1.1.0",
-      "name": "Val's Video Player v1.1.0",
-      "date": "2026-12-31",
-      "items": [
-        "New Dashboard Home Screen: Greets you based on the time of day with your chosen display name and lets you jump right back into your last video.",
-        "Personal Stats & Activity Chart: Track your watch time over the last 7 days and all time, completed videos, your current streak, and top channels — with charts for 7 days, 30 days, 12 months, and years.",
-        "Watch History: Lists your last 15 watched videos with time and duration — resume with one click, remove individual entries, or clear the list anytime.",
-        "Faster Local Storage: Your library and watch history now save faster and more reliably on your PC, with existing data carried over automatically.",
-        "Interface Polish: Your current app version is now shown right in the title bar, and icons in the collapsed sidebar keep a consistent shape."
       ]
     }
   ]

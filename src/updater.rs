@@ -464,11 +464,17 @@ fn sanitize_installer_filename(raw_name: &str) -> String {
 }
 
 /// Downloads the installer to a dedicated temporary directory, verifies the Windows PE header,
-/// enforces the size cap, and verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published.
-pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf> {
+/// enforces the size cap, verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published,
+/// and reports normalized progress in `0.0..=1.0` via `on_progress`.
+pub fn download_and_verify_installer(
+    info: &UpdateReleaseInfo,
+    mut on_progress: impl FnMut(f32),
+) -> Result<PathBuf> {
     if !is_trusted_github_download_url(&info.installer_url) {
         return Err(anyhow!("Nicht vertrauenswürdige Download-URL"));
     }
+
+    on_progress(0.03);
 
     let expected_sha256 = if let Some(cs_url) = info.checksums_url.as_deref() {
         if !is_trusted_github_download_url(cs_url) {
@@ -498,6 +504,8 @@ pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf
         None
     };
 
+    on_progress(0.06);
+
     let update_dir = std::env::temp_dir().join(format!(
         "{}{}-{}",
         TEMP_DIR_PREFIX,
@@ -525,6 +533,11 @@ pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf
         return Err(anyhow!("Installer überschreitet das maximale Größenlimit"));
     }
 
+    let expected_total = resp
+        .content_length()
+        .filter(|&len| len > 0)
+        .unwrap_or(info.installer_size);
+
     let (total_written, actual_hash, magic) = {
         let mut file = File::create(&installer_path)?;
         let mut hasher = Sha256::new();
@@ -549,6 +562,15 @@ pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf
             }
             hasher.update(&chunk[..n]);
             file.write_all(&chunk[..n])?;
+
+            let progress = if expected_total > 0 {
+                0.06 + 0.90 * (total_written as f32 / expected_total as f32).clamp(0.0, 1.0)
+            } else {
+                // Smooth fallback curve when neither Content-Length nor GitHub size is known
+                let mb = total_written as f32 / (4.0 * 1024.0 * 1024.0);
+                0.06 + 0.85 * (1.0 - 1.0 / (1.0 + mb))
+            };
+            on_progress(progress);
         }
         file.flush()?;
         (total_written, hasher.finalize_hex(), magic)
@@ -570,6 +592,7 @@ pub fn download_and_verify_installer(info: &UpdateReleaseInfo) -> Result<PathBuf
         return Err(anyhow!("SHA-256-Prüfsumme stimmt nicht überein"));
     }
 
+    on_progress(1.0);
     temp_guard.disarm();
     Ok(installer_path)
 }

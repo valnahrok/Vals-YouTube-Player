@@ -19,8 +19,6 @@
   "common_no_folder": "Kein Ordner",
   "common_later": "Später",
   "common_update": "Aktualisieren",
-  "common_downloading": "Lade...",
-  "common_installing": "Installiere...",
   "common_unit_hour_short": "Std.",
   "common_unit_min_short": "Min.",
   "common_unit_sec_short": "Sek.",
@@ -201,8 +199,6 @@
   "options_info_support_btn": "❤️ Unterstützen",
 
   "updater_available_tpl": "Update v{version} verfügbar",
-  "updater_downloading_short": "Lade Installer herunter und prüfe Integrität...",
-  "updater_downloading_long": "Lade Update herunter und prüfe Integrität... Die App startet danach automatisch neu.",
   "updater_ready": "Bereit zur automatischen Installation",
   "updater_ready_size_tpl": "Bereit zur automatischen Installation ({size})",
   "updater_whats_new": "Neuerungen (Release Notes)",
@@ -242,6 +238,14 @@
 
   "patchnotes": [
     {
+      "tag": "v1.2.2",
+      "name": "Val's Video Player v1.2.2",
+      "date": "2027-01-02",
+      "items": [
+        "Fortschrittsbalken beim Update-Download: Sobald du ein Update startest, werden die Buttons in der Update-Leiste, im Update-Fenster und in den Optionen ausgeblendet und durch einen kompakten Live-Fortschrittsbalken ersetzt."
+      ]
+    },
+    {
       "tag": "v1.2.1",
       "name": "Val's Video Player v1.2.1",
       "date": "2027-01-02",
@@ -277,18 +281,6 @@
       "items": [
         "Update-Hinweis besser sichtbar: Neue Updates werden ab sofort gut sichtbar mittig oben unter der Titelleiste angezeigt.",
         "Aufgeräumtes Update-Fenster: Überflüssige Hinweise wurden entfernt und die Buttons schließen jetzt sauber mit dem Textbereich ab."
-      ]
-    },
-    {
-      "tag": "v1.1.0",
-      "name": "Val's Video Player v1.1.0",
-      "date": "2026-12-31",
-      "items": [
-        "Neues Dashboard als Startseite: Begrüßt dich passend zur Tageszeit mit deinem Wunsch-Namen und bringt dich per Klick direkt zurück zu deinem letzten Video.",
-        "Persönliche Statistiken & Aktivitäts-Chart: Behalte deine Wiedergabezeit der letzten 7 Tage und insgesamt, geschaute Videos, deine aktuelle Serie und Top-Kanäle im Blick — mit Diagramm für 7 Tage, 30 Tage, 12 Monate und Jahre.",
-        "Verlauf (Watch History): Zeigt deine letzten 15 geschauten Videos mit Uhrzeit und Dauer — per Klick direkt wieder abspielbar, einzeln entfernbar oder komplett leerbar.",
-        "Schnellere lokale Speicherung: Deine Bibliothek und dein Verlauf werden jetzt deutlich schneller und zuverlässiger auf deinem PC gespeichert; bestehende Daten werden automatisch übernommen.",
-        "Feinschliff an der Oberfläche: Die aktuelle Versionsnummer steht jetzt direkt in der Titelleiste und die Symbole in der eingeklappten Seitenleiste haben eine einheitliche Form."
       ]
     }
   ]

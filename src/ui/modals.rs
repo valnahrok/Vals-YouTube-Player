@@ -5,7 +5,10 @@ use crate::i18n::{
 };
 use crate::models::{AppLanguage, ThemeMode};
 use crate::theme::Theme;
-use crate::ui::{ActiveModal, AppUpdateCheckState, AppView, OptionsDraft, OptionsTab};
+use crate::ui::{
+    ActiveModal, AppUpdateCheckState, AppView, OptionsDraft, OptionsTab,
+    render_update_progress_bar,
+};
 use crate::updater::{
     CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb, format_display_date,
     localized_release_notes, open_external_url, parse_semver, strip_inline_markdown,
@@ -1116,22 +1119,18 @@ fn render_update_notes_modal(
                             .child(err),
                     )
                 })
-                .when(downloading, |d| {
-                    d.child(
-                        div()
-                            .px(px(12.0))
-                            .py(px(9.0))
-                            .rounded(px(9.0))
-                            .bg(Theme::info_soft())
-                            .border_1()
-                            .border_color(Theme::info())
-                            .text_xs()
-                            .text_color(Theme::info())
-                            .child(s.updater_downloading_long),
-                    )
-                })
-                // Footer Buttons (flush with the right edge of the release notes box)
-                .child(
+                // Footer: compact progress bar while downloading, otherwise action buttons flush with notes box
+                .child(if downloading {
+                    div()
+                        .w_full()
+                        .pt(px(8.0))
+                        .pb(px(4.0))
+                        .child(render_update_progress_bar(
+                            app.update_download_progress,
+                            None,
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .w_full()
                         .pt(px(4.0))
@@ -1148,13 +1147,11 @@ fn render_update_notes_modal(
                                 .bg(Theme::bg_surface_elevated())
                                 .border_1()
                                 .border_color(Theme::border_subtle())
-                                .when(!downloading, |b| {
-                                    b.hover(|s| s.bg(Theme::bg_surface_hover()))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_modal(cx);
-                                        }))
-                                })
+                                .hover(|s| s.bg(Theme::bg_surface_hover()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_modal(cx);
+                                }))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(Theme::text_secondary())
@@ -1166,18 +1163,12 @@ fn render_update_notes_modal(
                                 .px(px(16.0))
                                 .py(px(9.0))
                                 .rounded(px(10.0))
-                                .bg(if downloading {
-                                    Theme::primary_indigo_soft()
-                                } else {
-                                    Theme::primary_indigo()
-                                })
-                                .when(!downloading, |b| {
-                                    b.hover(|s| s.bg(Theme::primary_indigo_hover()))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.start_update_install(cx);
-                                        }))
-                                })
+                                .bg(Theme::primary_indigo())
+                                .hover(|s| s.bg(Theme::primary_indigo_hover()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_update_install(cx);
+                                }))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
@@ -1185,13 +1176,10 @@ fn render_update_notes_modal(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(gpui::white())
                                 .child(icon("icons/download.svg", 13.0, gpui::white()))
-                                .child(if downloading {
-                                    s.common_installing
-                                } else {
-                                    s.updater_install_restart
-                                }),
-                        ),
-                ),
+                                .child(s.updater_install_restart),
+                        )
+                        .into_any_element()
+                }),
         )
         .into_any_element()
 }
@@ -1741,7 +1729,7 @@ fn options_update_status_banner(app: &AppView, lang: AppLanguage) -> Option<(Str
         return Some((err.clone(), Theme::danger()));
     }
     if app.update_downloading {
-        return Some((s.updater_downloading_long.to_string(), Theme::primary_indigo_hover()));
+        return None;
     }
     match &app.update_check_state {
         AppUpdateCheckState::Checking => {
@@ -1841,7 +1829,16 @@ fn render_options_update_tab(
                         .child(s.options_update_desc),
                 )
                 .child(div().w_full().h(px(1.0)).bg(Theme::border_subtle()))
-                .child(
+                .child(if app.update_downloading {
+                    div()
+                        .w_full()
+                        .py(px(6.0))
+                        .child(render_update_progress_bar(
+                            app.update_download_progress,
+                            None,
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .flex()
                         .items_center()
@@ -1899,14 +1896,11 @@ fn render_options_update_tab(
                                             }))
                                     })
                                     .child(icon("icons/download.svg", 13.0, Theme::watched()))
-                                    .child(if app.update_downloading {
-                                        s.common_installing
-                                    } else {
-                                        s.updater_install_restart
-                                    }),
+                                    .child(s.updater_install_restart),
                             )
-                        }),
-                )
+                        })
+                        .into_any_element()
+                })
                 .when_some(status_banner, |d, (msg, tone)| {
                     d.child(
                         div()
